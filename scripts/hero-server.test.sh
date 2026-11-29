@@ -377,6 +377,13 @@ reset; srv hero_ready_items "$DRIFT/.plans" >/dev/null 2>&1
 check "slug: a read asks for the named project's items" "items url=https://wf.test ws=ws-1 [--project-id] [p-drift-repo]" "$(calls | grep '^items' | head -1)"
 reset; srv hero_item_set 2 priority p1 "$DRIFT" >/dev/null 2>&1
 check "slug: a write goes to the named project" "p-drift-repo" "$(jq -r '.project_id // empty' "$STUB_DIR/payload.update-item" 2>/dev/null)"
+cp "$STUB_DIR/fleet.json" "$TMP/fleet.saved"
+cat > "$STUB_DIR/fleet.json" <<'EOF'
+{"framing":"x","data":{"groups":[],"rows":[{"project":{"slug":"app"}},{"project":{"slug":"drift-repo"}}]}}
+EOF
+check "slug: a fleet row's path is the checkout that names the project" "$(printf 'app\t%s\tnone\t\ndrift-repo\t%s\tnone\t' "$FLEET/app" "$DRIFT")" "$(srv hero_fleet_repos "$FLEET")"
+check "slug: and so is the row's path field" "$DRIFT" "$(srv hero_fleet_repo_field drift-repo path "$FLEET")"
+cp "$TMP/fleet.saved" "$STUB_DIR/fleet.json"
 printf '# Hero Configuration\n\n## Wayfare\n\n- project: drift/repo\n' > "$DRIFT/HERO.md"
 reset; srv hero_ready_items "$DRIFT/.plans" >/dev/null 2>"$TMP/err"; check "slug: a value that is not a slug is an error" "1" "$?"
 check "slug: and the server is not asked for any project" "" "$(calls)"

@@ -4481,18 +4481,34 @@ hero_config_commands_approved() { # [ROOT]
   hero_srv_commands_approved "$root" "$cache/HERO.md" || { [ $? -eq 3 ] && return 3; return 2; }
 }
 
+# {slug: path} for the checkouts directly under FLEET_ROOT whose HERO.md names
+# their project (hero_srv_slug). A row's path is FLEET_ROOT/SLUG otherwise, and
+# for drift (project drift-repo) that is a folder that does not exist, so fleet
+# fan-out would skip the checkout without a word.
+_hero_srv_slug_dirs() { # FLEET_ROOT
+  local d s
+  for d in "${1%/}"/*/; do
+    d=${d%/}
+    s=$(hero_md_field "$d/HERO.md" project "## Wayfare" 2>/dev/null) || continue
+    case "$s" in .|..|*[!A-Za-z0-9._-]*) continue ;; esac
+    printf '%s\t%s\n' "$s" "$d"
+  done | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}'
+}
+
 # The fleet map's rows as hero_fleet_repos prints them: NAME PATH GROUP PORT,
-# tab-separated. PATH is FLEET_ROOT/NAME (the server holds no checkout paths),
-# GROUP is the group's lowercased name or `none`, PORT is digits or empty.
+# tab-separated. PATH is the checkout under FLEET_ROOT whose HERO.md names the
+# project, else FLEET_ROOT/NAME (the server holds no checkout paths), GROUP is
+# the group's lowercased name or `none`, PORT is digits or empty.
 hero_srv_fleet_repos() { # FLEET_ROOT
-  local json
+  local json dirs
   json=$(hero_srv_cli "$1" fleet) || return 1
   printf '%s' "$json" | jq -e '.data.rows | type == "array"' >/dev/null || { _hero_srv_shape "$1" fleet; return 1; }
-  printf '%s' "$json" | jq -r --arg root "${1%/}" '
+  dirs=$(_hero_srv_slug_dirs "$1") || return 1
+  printf '%s' "$json" | jq -r --arg root "${1%/}" --argjson dirs "$dirs" '
     (.data.groups // []) as $g
     | .data.rows[] | .project as $p
     | select(($p.slug | type) == "string" and ($p.slug | test("^[A-Za-z0-9._-]+$")) and $p.slug != "." and $p.slug != "..")
-    | [$p.slug, "\($root)/\($p.slug)",
+    | [$p.slug, ($dirs[$p.slug] // "\($root)/\($p.slug)"),
        (if ($p.group_id // "") == "" then "none" else ([$g[] | select(.id == $p.group_id) | .name][0] // "none" | ascii_downcase) end),
        (if ($p.port // 0) == 0 then "" else ($p.port | tostring) end)] | @tsv'
 }
@@ -4501,15 +4517,16 @@ hero_srv_fleet_repos() { # FLEET_ROOT
 # hero_fleet_repo_field reads it from the map; the row list lowercases it),
 # `port` or `what`. Another key is not on the server's row.
 hero_srv_fleet_repo_field() { # NAME KEY ROOT
-  local json v
+  local json v dirs
   case "$2" in path|group|port|what) ;;
     *) echo "hero_fleet_repo_field: '$2' is not on the Wayfare server's fleet row (path, group, port, what)" >&2; return 1 ;; esac
   json=$(hero_srv_cli "$3" fleet) || return 1
   printf '%s' "$json" | jq -e '.data.rows | type == "array"' >/dev/null || { _hero_srv_shape "$3" fleet; return 1; }
-  v=$(printf '%s' "$json" | jq -r --arg n "$1" --arg k "$2" --arg root "${3%/}" '
+  dirs=$(_hero_srv_slug_dirs "$3") || return 1
+  v=$(printf '%s' "$json" | jq -r --arg n "$1" --arg k "$2" --arg root "${3%/}" --argjson dirs "$dirs" '
     (.data.groups // []) as $g
     | [.data.rows[] | .project | select(.slug == $n)][0] // empty | . as $p
-    | if $k == "path" then "\($root)/\(.slug)"
+    | if $k == "path" then ($dirs[.slug] // "\($root)/\(.slug)")
       elif $k == "what" then (.what // "")
       elif $k == "port" then (if (.port // 0) == 0 then "" else (.port | tostring) end)
       else ([$g[] | select(.id == ($p.group_id // ""))] | .[0].name // "") end')

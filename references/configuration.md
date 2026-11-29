@@ -63,7 +63,9 @@ without `- project: drift-repo` every server read fails with "no project
 backend, because the server's rendered HERO.md is fetched by project and cannot
 name the project it is fetched by; set in the app's copy, it does nothing. A
 value that is not a slug (letters, digits, `.`, `_`, `-`) is an error, never a
-fall back to the directory name.
+fall back to the directory name. The server's fleet rows are named by slug, so a
+row's path is the checkout under the fleet root whose `project` names it, else
+`FLEET_ROOT/<slug>`.
 
 **A design connection with `type: none` is not the same as no `### design` block
 at all.** `none` is "looked, there is none" and stops the question; an absent

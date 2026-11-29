@@ -3406,17 +3406,41 @@ hero_srv_cli() { # ROOT SUBCOMMAND [ARGS...]
   printf '%s' "$out"
 }
 
-# The server's project id for a repo: the project whose slug is the repo's
-# directory name, or the explicit SLUG.
+# The server project slug a checkout names: `project` under `## Wayfare` in its
+# own HERO.md, else its directory name. Read from the file on disk under either
+# backend: the server's HERO.md is fetched by project id, so it cannot name the
+# project it is fetched by. A set value that is not a slug is an error, never a
+# fall back to the directory name, which would read another repo's project.
+hero_srv_slug() { # ROOT
+  local s rc
+  s=$(hero_md_field "$1/HERO.md" project "## Wayfare"); rc=$?
+  case "$rc" in
+    0) ;;
+    1) printf '%s' "${1##*/}"; return 0 ;;
+    *) echo "hero: cannot read the project slug in $1/HERO.md (## Wayfare)" >&2; return 1 ;;
+  esac
+  case "$s" in .|..|*[!A-Za-z0-9._-]*)
+    echo "hero: '$s' in $1/HERO.md (## Wayfare, project) is not a project slug (letters, digits, '.', '_', '-')" >&2
+    return 1 ;;
+  esac
+  printf '%s' "$s"
+}
+
+# The server's project id for a repo: the project whose slug hero_srv_slug
+# names, or the explicit SLUG (another repo's, as the server's fleet names it).
 hero_srv_project() { # ROOT [SLUG]
   local slug json id b
-  slug=${2:-${1##*/}}
+  if [ -n "${2:-}" ]; then slug=$2; else slug=$(hero_srv_slug "$1") || return 1; fi
   json=$(hero_srv_cli "$1" projects) || return 1
   printf '%s' "$json" | jq -e '.projects | type == "array"' >/dev/null || { _hero_srv_shape "$1" projects; return 1; }
   id=$(printf '%s' "$json" | jq -r --arg s "$slug" '[.projects[] | select(.slug == $s)][0].id // empty')
   if [ -z "$id" ]; then
     b=$(hero_store_backend "$1")
-    echo "hero: the Wayfare server at $b has no project for repo '$slug' (a repo maps to the project whose slug is its directory name; a person creates projects in the app)" >&2
+    if [ -n "${2:-}" ]; then
+      echo "hero: the Wayfare server at $b has no project '$slug' (a person creates projects in the app)" >&2
+    else
+      echo "hero: the Wayfare server at $b has no project '$slug' for repo '${1##*/}' (a checkout maps to the project whose slug is its directory name, or the one \`project\` names under \`## Wayfare\` in its HERO.md; a person creates projects in the app)" >&2
+    fi
     return 1
   fi
   printf '%s' "$id"

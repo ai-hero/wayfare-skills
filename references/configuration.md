@@ -1,10 +1,10 @@
 # Configuration and `recalibrate`
 
 What wayfare reads out of HERO.md: the `## Connections` blocks it depends on,
-the one `## Wayfare` key that is not a connection, how each is read, and what a
-bad value does. Read in Step 0 of every verb.
+the `## Wayfare` keys that are not connections, how each is read, and what a bad
+value does. Read in Step 0 of every verb.
 
-## Configuration: connections, plus one key
+## Configuration: connections, plus two keys
 
 Everything wayfare attaches to on the outside is a **connection**
 ([docs/CONNECTIONS.md](../docs/CONNECTIONS.md)): one `### kind` block under
@@ -38,6 +38,7 @@ needs. Wayfare reads four of the six kinds:
 ## Wayfare
 
 - source-repo: . # the repo wayfare runs in; virtually always `.`
+# project: drift-repo # the Wayfare server project's slug; unset = this checkout's directory name
 ```
 
 Step 0 prints a connection's **state**, not just its value, where the two
@@ -46,11 +47,23 @@ that answered, and `...(SELF)` this repo itself. The config gate branches on
 that difference, so a summary line carrying only `none` is a gate deciding by
 guess.
 
-`source-repo` is the one key that is **not** a connection: it names this repo,
-and a thing is not attached to itself. Everything else wayfare used to keep in
-`## Wayfare` (`design-project`, `design-transport`, `ux-flow`, `reconciliation`,
-`design-system-repo`) is a connection field now, and an unmigrated HERO.md still
-carrying them is what `sync`'s config gate migrates on sight.
+`source-repo` and `project` are the keys that are **not** connections: they name
+this repo, and a thing is not attached to itself. Everything else wayfare used
+to keep in `## Wayfare` (`design-project`, `design-transport`, `ux-flow`,
+`reconciliation`, `design-system-repo`) is a connection field now, and an
+unmigrated HERO.md still carrying them is what `sync`'s config gate migrates on
+sight.
+
+`project` is the slug of the Wayfare server project this checkout reads and
+writes when the fleet's store is the server. Unset, the slug is the checkout's
+directory name. Set it when the two differ, which is forced when Wayfare
+reserves the directory name: the `drift` checkout's project is `drift-repo`, and
+without `- project: drift-repo` every server read fails with "no project
+'drift'". It is read from the checkout's own HERO.md on disk under either
+backend, because the server's rendered HERO.md is fetched by project and cannot
+name the project it is fetched by; set in the app's copy, it does nothing. A
+value that is not a slug (letters, digits, `.`, `_`, `-`) is an error, never a
+fall back to the directory name.
 
 **A design connection with `type: none` is not the same as no `### design` block
 at all.** `none` is "looked, there is none" and stops the question; an absent

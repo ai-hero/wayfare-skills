@@ -798,19 +798,21 @@ skills join that check as they are routed.
 The server backend is the store functions calling the `wayfare` CLI
 (`WAYFARE_CLI`, else `wayfare` on PATH), with the URL's one path segment as the
 workspace (`https://app.example.com/<workspace id>`) and a repo mapped to the
-project whose slug is its directory name. Built: `hero_ready_items`,
-`hero_idea_count`, `hero_goal_members` and `hero_goal_candidates` (items),
-`hero_items_dir` (a read-only cache directory; every caller only reads through
-it), `hero_item_file`, `hero_item_set`, `hero_item_log` and
-`hero_item_transition` (one item; a status moves by transition, never by
-`hero_item_set`), `hero_item_set_status` and `hero_item_tick` (below),
-`hero_item_create` (`create-item`; references/store-writes.md, *Creating an
-item*), `hero_msg_send`, `hero_msg_reply`, `hero_msg_close`, `hero_msg_find`,
-`hero_inbox_exists` and `hero_inbox_count` (messages), the config readers behind
-`hero_config_file` (`hero_field` and its siblings), `hero_plan_field`,
-`hero_fleet_repos`, `hero_fleet_repo_field`, `hero_fleet_field` (fleet) and
-`hero_audit_record`. Server data is rendered into a read-only cache in the local
-file shapes, so one parser answers both backends. The cache is under
+project whose slug is its directory name, or the slug `project` names under
+`## Wayfare` in the checkout's own HERO.md (`hero_srv_slug`). Built:
+`hero_ready_items`, `hero_idea_count`, `hero_goal_members` and
+`hero_goal_candidates` (items), `hero_items_dir` (a read-only cache directory;
+every caller only reads through it), `hero_item_file`, `hero_item_set`,
+`hero_item_log` and `hero_item_transition` (one item; a status moves by
+transition, never by `hero_item_set`), `hero_item_set_status` and
+`hero_item_tick` (below), `hero_item_create` (`create-item`;
+references/store-writes.md, *Creating an item*), `hero_msg_send`,
+`hero_msg_reply`, `hero_msg_close`, `hero_msg_find`, `hero_inbox_exists` and
+`hero_inbox_count` (messages), the config readers behind `hero_config_file`
+(`hero_field` and its siblings), `hero_plan_field`, `hero_fleet_repos`,
+`hero_fleet_repo_field`, `hero_fleet_field` (fleet) and `hero_audit_record`.
+Server data is rendered into a read-only cache in the local file shapes, so one
+parser answers both backends. The cache is under
 `${XDG_CACHE_HOME:-~/.cache}/wayfare-srv`, mode 700 and refused when it is not a
 directory the user owns; each listing is a new directory, so a second reader
 never empties the first. The renderer turns a control character in a value into

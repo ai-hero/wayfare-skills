@@ -32,7 +32,10 @@ Under a Wayfare server backend the store functions call the `wayfare` CLI
 the server: `hero-lib.sh` renders what it returns into a read-only cache in the
 file shapes the local readers parse, and a field the server has no value for
 fails loudly, naming the server and the missing field, rather than reading as
-empty or falling back to a local file.
+empty or falling back to a local file. A checkout reads and writes the project
+whose slug is its directory name, or the one `project` names under
+`## Wayfare` in its own HERO.md, read from disk because the server's HERO.md is
+fetched by that project.
 
 `analysis/` is Python too, over a local SQLite store, and sits outside every
 gate above (see Boundaries).

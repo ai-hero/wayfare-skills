@@ -3406,17 +3406,41 @@ hero_srv_cli() { # ROOT SUBCOMMAND [ARGS...]
   printf '%s' "$out"
 }
 
-# The server's project id for a repo: the project whose slug is the repo's
-# directory name, or the explicit SLUG.
+# The server project slug a checkout names: `project` under `## Wayfare` in its
+# own HERO.md, else its directory name. Read from the file on disk under either
+# backend: the server's HERO.md is fetched by project id, so it cannot name the
+# project it is fetched by. A set value that is not a slug is an error, never a
+# fall back to the directory name, which would read another repo's project.
+hero_srv_slug() { # ROOT
+  local s rc r=${1%/}
+  s=$(hero_md_field "$r/HERO.md" project "## Wayfare"); rc=$?
+  case "$rc" in
+    0) ;;
+    1) printf '%s' "${r##*/}"; return 0 ;;
+    *) echo "hero: cannot read the project slug in $1/HERO.md (## Wayfare)" >&2; return 1 ;;
+  esac
+  case "$s" in .|..|*[!A-Za-z0-9._-]*)
+    echo "hero: '$s' in $1/HERO.md (## Wayfare, project) is not a project slug (letters, digits, '.', '_', '-')" >&2
+    return 1 ;;
+  esac
+  printf '%s' "$s"
+}
+
+# The server's project id for a repo: the project whose slug hero_srv_slug
+# names, or the explicit SLUG (another repo's, as the server's fleet names it).
 hero_srv_project() { # ROOT [SLUG]
   local slug json id b
-  slug=${2:-${1##*/}}
+  if [ -n "${2:-}" ]; then slug=$2; else slug=$(hero_srv_slug "$1") || return 1; fi
   json=$(hero_srv_cli "$1" projects) || return 1
   printf '%s' "$json" | jq -e '.projects | type == "array"' >/dev/null || { _hero_srv_shape "$1" projects; return 1; }
   id=$(printf '%s' "$json" | jq -r --arg s "$slug" '[.projects[] | select(.slug == $s)][0].id // empty')
   if [ -z "$id" ]; then
     b=$(hero_store_backend "$1")
-    echo "hero: the Wayfare server at $b has no project for repo '$slug' (a repo maps to the project whose slug is its directory name; a person creates projects in the app)" >&2
+    if [ -n "${2:-}" ]; then
+      echo "hero: the Wayfare server at $b has no project '$slug' (a person creates projects in the app)" >&2
+    else
+      echo "hero: the Wayfare server at $b has no project '$slug' for repo '${1##*/}' (a checkout maps to the project whose slug is its directory name, or the one \`project\` names under \`## Wayfare\` in its HERO.md; a person creates projects in the app)" >&2
+    fi
     return 1
   fi
   printf '%s' "$id"
@@ -4344,7 +4368,7 @@ _hero_sha256() {
 }
 
 # Where the person's approval of ROOT's server-held commands is recorded: one
-# file per server, workspace and project, under the user's own config dir
+# file per server, workspace and checkout folder name, under the user's own config dir
 # (XDG_CONFIG_HOME honoured, as the pin file does).
 _hero_srv_approval_file() { # ROOT
   local t k
@@ -4457,18 +4481,44 @@ hero_config_commands_approved() { # [ROOT]
   hero_srv_commands_approved "$root" "$cache/HERO.md" || { [ $? -eq 3 ] && return 3; return 2; }
 }
 
+# {slug: path} for the checkouts directly under FLEET_ROOT whose HERO.md names
+# their project under `## Wayfare`. A row's path is FLEET_ROOT/SLUG otherwise,
+# and for a checkout whose folder is not its slug that folder does not exist, so
+# fleet fan-out would skip the checkout without a word. That is also why a value
+# hero_srv_slug refuses, or a slug two checkouts claim, is reported here rather
+# than dropped: the first claimant in folder order is kept.
+_hero_srv_slug_dirs() { # FLEET_ROOT
+  local d s rc map='{}' prev
+  for d in "${1%/}"/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    s=$(hero_md_field "$d/HERO.md" project "## Wayfare" 2>/dev/null); rc=$?
+    [ "$rc" -eq 1 ] && continue
+    s=$(hero_srv_slug "$d") || { echo "hero: $d is left out of the fleet rows' paths" >&2; continue; }
+    prev=$(jq -rn --argjson m "$map" --arg s "$s" '$m[$s] // empty')
+    if [ -n "$prev" ]; then
+      echo "hero: $prev and $d both name project '$s' in their HERO.md; the fleet row's path is $prev" >&2
+      continue
+    fi
+    map=$(jq -cn --argjson m "$map" --arg s "$s" --arg d "$d" '$m + {($s): $d}') || return 1
+  done
+  printf '%s' "$map"
+}
+
 # The fleet map's rows as hero_fleet_repos prints them: NAME PATH GROUP PORT,
-# tab-separated. PATH is FLEET_ROOT/NAME (the server holds no checkout paths),
-# GROUP is the group's lowercased name or `none`, PORT is digits or empty.
+# tab-separated. PATH is the checkout under FLEET_ROOT whose HERO.md names the
+# project, else FLEET_ROOT/NAME (the server holds no checkout paths), GROUP is
+# the group's lowercased name or `none`, PORT is digits or empty.
 hero_srv_fleet_repos() { # FLEET_ROOT
-  local json
+  local json dirs
   json=$(hero_srv_cli "$1" fleet) || return 1
   printf '%s' "$json" | jq -e '.data.rows | type == "array"' >/dev/null || { _hero_srv_shape "$1" fleet; return 1; }
-  printf '%s' "$json" | jq -r --arg root "${1%/}" '
+  dirs=$(_hero_srv_slug_dirs "$1") || return 1
+  printf '%s' "$json" | jq -r --arg root "${1%/}" --argjson dirs "$dirs" '
     (.data.groups // []) as $g
     | .data.rows[] | .project as $p
     | select(($p.slug | type) == "string" and ($p.slug | test("^[A-Za-z0-9._-]+$")) and $p.slug != "." and $p.slug != "..")
-    | [$p.slug, "\($root)/\($p.slug)",
+    | [$p.slug, ($dirs[$p.slug] // "\($root)/\($p.slug)"),
        (if ($p.group_id // "") == "" then "none" else ([$g[] | select(.id == $p.group_id) | .name][0] // "none" | ascii_downcase) end),
        (if ($p.port // 0) == 0 then "" else ($p.port | tostring) end)] | @tsv'
 }
@@ -4477,15 +4527,16 @@ hero_srv_fleet_repos() { # FLEET_ROOT
 # hero_fleet_repo_field reads it from the map; the row list lowercases it),
 # `port` or `what`. Another key is not on the server's row.
 hero_srv_fleet_repo_field() { # NAME KEY ROOT
-  local json v
+  local json v dirs
   case "$2" in path|group|port|what) ;;
     *) echo "hero_fleet_repo_field: '$2' is not on the Wayfare server's fleet row (path, group, port, what)" >&2; return 1 ;; esac
   json=$(hero_srv_cli "$3" fleet) || return 1
   printf '%s' "$json" | jq -e '.data.rows | type == "array"' >/dev/null || { _hero_srv_shape "$3" fleet; return 1; }
-  v=$(printf '%s' "$json" | jq -r --arg n "$1" --arg k "$2" --arg root "${3%/}" '
+  dirs=$(_hero_srv_slug_dirs "$3") || return 1
+  v=$(printf '%s' "$json" | jq -r --arg n "$1" --arg k "$2" --arg root "${3%/}" --argjson dirs "$dirs" '
     (.data.groups // []) as $g
     | [.data.rows[] | .project | select(.slug == $n)][0] // empty | . as $p
-    | if $k == "path" then "\($root)/\(.slug)"
+    | if $k == "path" then ($dirs[.slug] // "\($root)/\(.slug)")
       elif $k == "what" then (.what // "")
       elif $k == "port" then (if (.port // 0) == 0 then "" else (.port | tostring) end)
       else ([$g[] | select(.id == ($p.group_id // ""))] | .[0].name // "") end')

@@ -728,7 +728,8 @@ smart questions to fill in what it can't detect.
 - **Developer Setup**: the tools a contributor needs, required and recommended
 - **Coding Conventions**: the house style a review judges against
 - **Projects**: per-subproject language, framework, test/dev commands, ports
-- **Wayfare**: `source-repo`, and nothing else; every other wayfare input is a
+- **Wayfare**: `source-repo`, and `project` when the Wayfare server project's
+  slug is not the checkout's directory name; every other wayfare input is a
   connection
 - **Coding Agent**: written by `wayfare:wayfare-init-repo`, read by no skill
   today

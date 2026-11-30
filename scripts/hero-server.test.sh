@@ -364,7 +364,8 @@ case "$(cat "$TMP/err")" in *"ghost"*"$URL"*|*"$URL"*"ghost"*) check "fail: and 
 # ---------- a checkout whose folder name is not its project's slug --------------
 
 # Wayfare reserves slugs such as `drift`, so the drift checkout's project is
-# `drift-repo`; `project` under `## Wayfare` in its own HERO.md names it.
+# `drift-repo`; `project` under `## Wayfare` in its own HERO.md names it. The
+# stub's `drift` project is a decoy the lookup must not pick.
 DRIFT="$FLEET/drift"; mkdir -p "$DRIFT/.plans/items"
 printf '# Hero Configuration\n\n## Repository\n\n- default-branch: main\n\n## Wayfare\n\n- source-repo: .\n- project: drift-repo # drift is reserved\n' > "$DRIFT/HERO.md"
 cp "$STUB_DIR/projects.json" "$TMP/projects.saved"
@@ -383,6 +384,12 @@ cat > "$STUB_DIR/fleet.json" <<'EOF'
 EOF
 check "slug: a fleet row's path is the checkout that names the project" "$(printf 'app\t%s\tnone\t\ndrift-repo\t%s\tnone\t' "$FLEET/app" "$DRIFT")" "$(srv hero_fleet_repos "$FLEET")"
 check "slug: and so is the row's path field" "$DRIFT" "$(srv hero_fleet_repo_field drift-repo path "$FLEET")"
+mkdir -p "$FLEET/drift-old" "$FLEET/odd"; cp "$DRIFT/HERO.md" "$FLEET/drift-old/HERO.md"
+printf '# Hero Configuration\n\n## Wayfare\n\n- project: odd/one\n' > "$FLEET/odd/HERO.md"
+check "slug: two checkouts naming one project keep the first in folder order" "$FLEET/drift-old" "$(srv hero_fleet_repo_field drift-repo path "$FLEET" 2>"$TMP/err")"
+check "slug: and both are named on stderr" "1" "$(grep -c "$FLEET/drift-old and $DRIFT both name project 'drift-repo'" "$TMP/err")"
+check "slug: a checkout whose value is not a slug is reported, not dropped unseen" "1" "$(grep -c "$FLEET/odd is left out" "$TMP/err")"
+rm -rf "$FLEET/drift-old" "$FLEET/odd"
 cp "$TMP/fleet.saved" "$STUB_DIR/fleet.json"
 printf '# Hero Configuration\n\n## Wayfare\n\n- project: drift/repo\n' > "$DRIFT/HERO.md"
 reset; srv hero_ready_items "$DRIFT/.plans" >/dev/null 2>"$TMP/err"; check "slug: a value that is not a slug is an error" "1" "$?"

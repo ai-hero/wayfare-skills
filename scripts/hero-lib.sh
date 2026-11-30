@@ -3412,11 +3412,11 @@ hero_srv_cli() { # ROOT SUBCOMMAND [ARGS...]
 # project it is fetched by. A set value that is not a slug is an error, never a
 # fall back to the directory name, which would read another repo's project.
 hero_srv_slug() { # ROOT
-  local s rc
-  s=$(hero_md_field "$1/HERO.md" project "## Wayfare"); rc=$?
+  local s rc r=${1%/}
+  s=$(hero_md_field "$r/HERO.md" project "## Wayfare"); rc=$?
   case "$rc" in
     0) ;;
-    1) printf '%s' "${1##*/}"; return 0 ;;
+    1) printf '%s' "${r##*/}"; return 0 ;;
     *) echo "hero: cannot read the project slug in $1/HERO.md (## Wayfare)" >&2; return 1 ;;
   esac
   case "$s" in .|..|*[!A-Za-z0-9._-]*)
@@ -4368,7 +4368,7 @@ _hero_sha256() {
 }
 
 # Where the person's approval of ROOT's server-held commands is recorded: one
-# file per server, workspace and project, under the user's own config dir
+# file per server, workspace and checkout folder name, under the user's own config dir
 # (XDG_CONFIG_HOME honoured, as the pin file does).
 _hero_srv_approval_file() { # ROOT
   local t k
@@ -4482,17 +4482,27 @@ hero_config_commands_approved() { # [ROOT]
 }
 
 # {slug: path} for the checkouts directly under FLEET_ROOT whose HERO.md names
-# their project (hero_srv_slug). A row's path is FLEET_ROOT/SLUG otherwise, and
-# for drift (project drift-repo) that is a folder that does not exist, so fleet
-# fan-out would skip the checkout without a word.
+# their project under `## Wayfare`. A row's path is FLEET_ROOT/SLUG otherwise,
+# and for a checkout whose folder is not its slug that folder does not exist, so
+# fleet fan-out would skip the checkout without a word. That is also why a value
+# hero_srv_slug refuses, or a slug two checkouts claim, is reported here rather
+# than dropped: the first claimant in folder order is kept.
 _hero_srv_slug_dirs() { # FLEET_ROOT
-  local d s
+  local d s rc map='{}' prev
   for d in "${1%/}"/*/; do
+    [ -d "$d" ] || continue
     d=${d%/}
-    s=$(hero_md_field "$d/HERO.md" project "## Wayfare" 2>/dev/null) || continue
-    case "$s" in .|..|*[!A-Za-z0-9._-]*) continue ;; esac
-    printf '%s\t%s\n' "$s" "$d"
-  done | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}'
+    s=$(hero_md_field "$d/HERO.md" project "## Wayfare" 2>/dev/null); rc=$?
+    [ "$rc" -eq 1 ] && continue
+    s=$(hero_srv_slug "$d") || { echo "hero: $d is left out of the fleet rows' paths" >&2; continue; }
+    prev=$(jq -rn --argjson m "$map" --arg s "$s" '$m[$s] // empty')
+    if [ -n "$prev" ]; then
+      echo "hero: $prev and $d both name project '$s' in their HERO.md; the fleet row's path is $prev" >&2
+      continue
+    fi
+    map=$(jq -cn --argjson m "$map" --arg s "$s" --arg d "$d" '$m + {($s): $d}') || return 1
+  done
+  printf '%s' "$map"
 }
 
 # The fleet map's rows as hero_fleet_repos prints them: NAME PATH GROUP PORT,

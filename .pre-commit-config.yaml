@@ -89,7 +89,7 @@ repos:
         args: [--wrap, "80", --number, --compact-tables]
         additional_dependencies:
           - mdformat-gfm==1.0.0
-          - mdformat-frontmatter==2.1.2
+          - mdformat-frontmatter==2.2.0
           - mdformat-tables==1.0.0
         # DESIGN.md's line 3 is the Source ref anchor, a fixed one-line grammar
         # that ARCH-02 and the architecture skills match exactly. It is longer

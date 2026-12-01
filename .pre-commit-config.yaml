@@ -83,7 +83,7 @@ repos:
   # every table cell, which would make each one-cell edit a whole-table diff.
   # 0.7.22, not 1.0: mdformat-tables has no release that installs beside 1.0.
   - repo: https://github.com/hukkin/mdformat
-    rev: 83dc2ce5ca115d3390b9b5561d2898366faf0742  # frozen: 0.7.22
+    rev: 82912cdaea4fb830f751504486a7879c70526547  # frozen: 1.0.0
     hooks:
       - id: mdformat
         args: [--wrap, "80", --number, --compact-tables]

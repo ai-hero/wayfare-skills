@@ -131,7 +131,7 @@ repos:
   # `# nosemgrep` line is load-bearing: semgrep reads the suppression only on
   # the line it reports, and the formatter would wrap the call and move it.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: ef6cf06c079dd6b299dfc720b0f14400c9d168e1  # frozen: v0.17.5
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
     hooks:
       - id: ruff-check
       - id: ruff-format

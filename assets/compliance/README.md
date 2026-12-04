@@ -20,6 +20,15 @@ detects for itself and the engine ignores. Any other name fails to load.
 Explicit per-capability repo lists are not a thing: they are a copy of what
 detection answers, and copies go stale.
 
+A control may carry `evidences: {tsc: [CC8.1], vanta: [MON-2]}`: the Trust
+Services Criteria and Vanta tests it is evidence for. It is metadata, never a
+result. The load rejects a criterion outside the 2017 TSC and a malformed Vanta
+id. A top-level `tsc_carved_out: {CC6.4: <reason>}` names the criteria a
+subservice organization covers. `consistency.py` renders a SOC 2 evidence map
+from both: each mapped criterion with this run's results for its controls'
+checks, then the carve-outs, then the common criteria nothing maps to. The
+mapping is a fleet's, so it lives in the overlay; the baseline carries none.
+
 A mapped register that is not cloned is an error, never a baseline-only run: the
 audit would report a fleet that got greener because its overlay was missing. The
 register is `.fleet/`, which also holds `FLEET.md`, and a map there may name no

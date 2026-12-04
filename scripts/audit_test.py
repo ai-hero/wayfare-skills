@@ -1984,6 +1984,26 @@ class Register(unittest.TestCase):
         ctrl, checks = self.load()
         self.assertEqual([k["id"] for k in checks], ["A-1"])
 
+    def test_evidences_validated(self):
+        ctrl, _checks = self.load(
+            overlay_controls="controls:\n- id: C-A\n  evidences: {tsc: [CC8.1, A1.2], vanta: [MON-2]}\n"
+        )
+        self.assertEqual(ctrl["C-A"]["evidences"]["tsc"], ["CC8.1", "A1.2"])
+        for bad in ("{tsc: [CC8.l]}", "{tsc: [CC6.9]}", "{vanta: [mon2]}", "[CC8.1]", "{tsc: [CC8.1], soc: [x]}"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit) as cm:
+                    self.load(overlay_controls=f"controls:\n- id: C-A\n  evidences: {bad}\n")
+                self.assertIn("evidences", str(cm.exception))
+
+    def test_tsc_carved_out_needs_a_common_criterion_and_reason(self):
+        write(self.root, "over/CONTROLS.yaml", "tsc_carved_out: {CC6.4: physical access is the host's}\n")
+        self.assertEqual(audit.load_tsc_carved_out(), {"CC6.4": "physical access is the host's"})
+        for bad in ("{CC6.9: x}", "{CC6.4: ''}", "[CC6.4]"):
+            with self.subTest(bad=bad):
+                write(self.root, "over/CONTROLS.yaml", f"tsc_carved_out: {bad}\n")
+                with self.assertRaises(SystemExit):
+                    audit.load_tsc_carved_out()
+
     def test_reparenting_rejected(self):
         with self.assertRaises(SystemExit) as cm:
             self.load(
@@ -2203,7 +2223,7 @@ class Consistency(unittest.TestCase):
     invocation leaves behind: the file, the exit status, and the summary.
     """
 
-    def _fleet(self, root):
+    def _fleet(self, root, controls_extra=""):
         # Two DIFFERENT groups, and an overlay check narrowed to one of them.
         # An overlay that restates the baseline is inert: it reads as though it
         # pins applies_to scoping and the overlay merge, and pins neither,
@@ -2213,11 +2233,34 @@ class Consistency(unittest.TestCase):
             "## Fleet\n- name: fx\n- org: fx\n## Repos\n### a\n- group: apps\n\n### b\n- group: infra\n",
             overlay="checks:\n- id: CI-02\n  applies_to: [apps]\n",
         )
-        write(root, ".fleet/CONTROLS.yaml", "controls:\n- id: C-SUPPLY\n  title: s\n  severity: high\n  intent: s\n")
+        write(
+            root,
+            ".fleet/CONTROLS.yaml",
+            "controls:\n- id: C-SUPPLY\n  title: s\n  severity: high\n  intent: s\n" + controls_extra,
+        )
         review_register(root)
         for name in ("a", "b"):
             git_repo(root, name)
         return root
+
+    def test_soc2_map_lists_mapped_carved_and_unmapped_criteria(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self._fleet(
+                pathlib.Path(d).resolve(),
+                "  evidences: {tsc: [CC7.1, CC8.1], vanta: [VM-1]}\ntsc_carved_out: {CC6.4: the host's data centres}\n",
+            )
+            p = self._run(root)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            body = (root / ".fleet" / "CONSISTENCY.md").read_text()
+            self.assertIn("## SOC 2 evidence map", body)
+            rows = {ln.split("|")[1].strip(): ln for ln in body.splitlines() if ln.startswith("| CC")}
+            self.assertEqual(sorted(rows), ["CC7.1", "CC8.1"])
+            self.assertIn("| C-SUPPLY | VM-1 |", rows["CC8.1"])
+            self.assertIn("- CC6.4: the host's data centres", body)
+            unmapped = [ln for ln in body.splitlines() if ln.startswith("**No harness control maps to**")][0]
+            self.assertIn("CC1.1", unmapped)
+            self.assertNotIn("CC6.4", unmapped)
+            self.assertNotIn("CC8.1", unmapped)
 
     def test_applies_to_narrows_the_row_to_its_group(self):
         """The overlay's `applies_to: [apps]` must actually scope CI-02: repo
@@ -2278,6 +2321,7 @@ class Consistency(unittest.TestCase):
             root = self._fleet(pathlib.Path(d).resolve())
             p = self._run(root)
             self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertNotIn("SOC 2 evidence map", (root / ".fleet" / "CONSISTENCY.md").read_text())
             _body, cells = self._ci02_row(root)
             self.assertIn("❌ 0d", cells)
             state = json.loads((root / ".fleet" / "FIRST_SEEN.json").read_text())

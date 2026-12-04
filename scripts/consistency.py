@@ -127,6 +127,61 @@ def first_seen(path, cells, today):
     return started, out
 
 
+def soc2_section(controls, rows, overdue, audit):
+    """The evidence view: each Trust Services Criterion a control's
+    `evidences:` names, with that control's checks and this run's cells.
+    Empty when no control is mapped, so a fleet that never mapped one gets no
+    heading that reads as zero coverage."""
+    by_tsc = {}
+    for cid, ctl in controls.items():
+        for t in (ctl.get("evidences") or {}).get("tsc") or []:
+            by_tsc.setdefault(t, []).append(cid)
+    if not by_tsc:
+        return []
+    carved = audit.load_tsc_carved_out()
+    order = {t: i for i, t in enumerate(audit.TSC_COMMON)}
+    M = audit.MARK
+    L = ["", "## SOC 2 evidence map", ""]
+    L.append("Each Trust Services Criterion a control's `evidences:` names, with")
+    L.append("this run's results for that control's checks across every repo.")
+    L.append("The mapping is register content; the counts are computed now.")
+    L.append("")
+    L.append(
+        f"| Criterion | Controls | Vanta | Checks | {M[audit.PASS]} | {M[audit.FAIL]} | overdue | {M[audit.MANUAL]} |"
+    )
+    L.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    for t in sorted(by_tsc, key=lambda t: (order.get(t, len(order)), t)):
+        cids = by_tsc[t]
+        vanta = sorted({v for c in cids for v in (controls[c].get("evidences") or {}).get("vanta") or []})
+        mine = [(c, cells) for c, cells in rows if c["control"] in cids]
+        ids = {c["id"] for c, _cells in mine}
+        flat = [x for _c, cells in mine for x in cells]
+        n = {s: flat.count(s) for s in (audit.PASS, audit.FAIL, audit.MANUAL)}
+        late = sum(1 for k in overdue if k[0] in ids)
+        L.append(
+            f"| {t} | {', '.join(cids)} | {', '.join(vanta) or '–'} | {len(mine)} | "
+            f"{n[audit.PASS]} | {n[audit.FAIL]} | {late} | {n[audit.MANUAL]} |"
+        )
+    L.append("")
+    if carved:
+        L.append("**Carved out** to the subservice organizations:")
+        L.append("")
+        for t in sorted(carved, key=order.get):
+            L.append(f"- {t}: {carved[t]}")
+        L.append("")
+    unmapped = [t for t in audit.TSC_COMMON if t not in by_tsc and t not in carved]
+    if unmapped:
+        L.append(
+            "**No harness control maps to** "
+            + ", ".join(unmapped)
+            + ". These are met, if at all, outside the repos (policy, HR, vendor"
+            " and risk processes, live infrastructure checks), so this table is"
+            " not evidence for them."
+        )
+        L.append("")
+    return L
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stdout", action="store_true")
@@ -278,6 +333,8 @@ def main():
             + " | ".join(cell(c, x, r) for x, r in zip(cells, repos))
             + f" | {how} |"
         )
+
+    L += soc2_section(controls, rows, overdue, audit)
 
     L.append("")
     L.append("---")

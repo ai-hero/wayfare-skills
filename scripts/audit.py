@@ -107,6 +107,18 @@ PASS, FAIL, NA, MANUAL, ERROR = "PASS", "FAIL", "n/a", "MANUAL", "ERROR"
 STATUSES = {PASS, FAIL, NA, MANUAL, ERROR}
 SEVERITIES = ("high", "medium", "low")
 
+# The AICPA 2017 Trust Services Criteria common criteria (security), as a
+# closed set: a control's `evidences: tsc:` is validated against it, so a typo
+# such as CC8.l fails the load instead of mapping to a criterion no report
+# has, and consistency.py lists the members no control maps to.
+TSC_COMMON = tuple(
+    f"CC{n}.{i}"
+    for n, count in ((1, 5), (2, 3), (3, 4), (4, 2), (5, 3), (6, 8), (7, 5), (8, 1), (9, 2))
+    for i in range(1, count + 1)
+)
+_TSC_OTHER = re.compile(r"A1\.[1-3]|C1\.[12]|PI1\.[1-5]|P[1-8]\.[1-6]")
+_VANTA_ID = re.compile(r"[A-Z][A-Z0-9]*-\d+")
+
 # The repos this register governs. Explicit, and it has to be — but the
 # decision is FLEET.md's, not this file's: a row whose group is not `none` is
 # in, and configure() fills FAMILY from it. Outside a fleet the family is the
@@ -4515,6 +4527,7 @@ def load_register():
         if c["severity"] not in sev_ok:
             sys.exit(f"control {c['id']}: severity {c['severity']!r} is not one of high|medium|low")
         _no_repo_names("control", c)
+        _check_evidences(c)
     for k in checks:
         for f in ("id", "control", "title", "scope"):
             if not k.get(f):
@@ -4569,6 +4582,42 @@ def load_register():
     order = {c: i for i, c in enumerate(ctrl)}
     checks.sort(key=lambda k: (order.get(k["control"], 99), k["id"]))
     return ctrl, checks
+
+
+def _check_evidences(c):
+    ev = c.get("evidences")
+    if ev is None:
+        return
+    where = f"control {c['id']}: evidences"
+    if not isinstance(ev, dict) or set(ev) - {"tsc", "vanta"}:
+        sys.exit(f"{where} must be a mapping with only `tsc:` and `vanta:` lists")
+    for key, ok in (
+        ("tsc", lambda s: s in TSC_COMMON or _TSC_OTHER.fullmatch(s)),
+        ("vanta", lambda s: _VANTA_ID.fullmatch(s)),
+    ):
+        vals = ev.get(key) or []
+        if not isinstance(vals, list) or not all(isinstance(v, str) and ok(v) for v in vals):
+            sys.exit(
+                f"{where}.{key}: {vals!r} — each entry must be a {'2017 TSC criterion such as CC8.1' if key == 'tsc' else 'Vanta test id such as MON-2'}"
+            )
+
+
+def load_tsc_carved_out():
+    """{criterion: reason}: CONTROLS.yaml's `tsc_carved_out:`, baseline then a
+    reviewed overlay. A criterion carved out to a subservice organization is
+    reported apart from the unmapped ones, so a carve-out never reads as a gap
+    and a gap never hides as a carve-out."""
+    base, over, reviewed = _register_pair("CONTROLS.yaml")
+    out = {}
+    for where, doc in (("baseline", base), ("overlay", over if reviewed else {})):
+        d = doc.get("tsc_carved_out")
+        if d is not None and not isinstance(d, dict):
+            sys.exit(f"{where} CONTROLS.yaml: `tsc_carved_out:` must map a criterion to its reason")
+        out.update(d or {})
+    for k, why in out.items():
+        if k not in TSC_COMMON or not isinstance(why, str) or not why.strip():
+            sys.exit(f"tsc_carved_out: {k!r} needs to be a common criterion (CC1.1–CC9.2) with a reason")
+    return {k: " ".join(v.split()) for k, v in out.items()}
 
 
 def load_deadlines():

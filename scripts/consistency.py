@@ -127,15 +127,28 @@ def first_seen(path, cells, today):
     return started, out
 
 
-def soc2_section(controls, rows, overdue, audit):
+def soc2_section(controls, rows, overdue, audit, reviewed=True):
     """The evidence view: each Trust Services Criterion a control's
-    `evidences:` names, with that control's checks and this run's cells.
+    `evidences:` names, with those controls' checks and this run's cells.
     Empty when no control is mapped, so a fleet that never mapped one gets no
-    heading that reads as zero coverage."""
+    heading that reads as zero coverage. An unreviewed overlay is the other
+    way to map nothing, since its records for baseline ids are dropped while
+    its new controls and carve-outs would apply unevenly, so an unreviewed
+    register gets one line saying the map is not rendered, never a partial one."""
     by_tsc = {}
     for cid, ctl in controls.items():
         for t in (ctl.get("evidences") or {}).get("tsc") or []:
             by_tsc.setdefault(t, []).append(cid)
+    if not reviewed:
+        return [
+            "",
+            "## SOC 2 evidence map",
+            "",
+            "Not rendered: the register is unreviewed, so the overlay's `evidences:`"
+            " and `tsc_carved_out:` are not applied. Merge the register to main and"
+            " regenerate.",
+            "",
+        ]
     if not by_tsc:
         return []
     carved = audit.load_tsc_carved_out()
@@ -143,24 +156,26 @@ def soc2_section(controls, rows, overdue, audit):
     M = audit.MARK
     L = ["", "## SOC 2 evidence map", ""]
     L.append("Each Trust Services Criterion a control's `evidences:` names, with")
-    L.append("this run's results for that control's checks across every repo.")
+    L.append("this run's results for those controls' checks across every repo.")
     L.append("The mapping is register content; the counts are computed now.")
     L.append("")
     L.append(
-        f"| Criterion | Controls | Vanta | Checks | {M[audit.PASS]} | {M[audit.FAIL]} | overdue | {M[audit.MANUAL]} |"
+        f"| Criterion | Controls | Vanta | Checks | {M[audit.PASS]} | {M[audit.FAIL]} | overdue | {M[audit.MANUAL]} | {M[audit.NA]} |"
     )
-    L.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    L.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for t in sorted(by_tsc, key=lambda t: (order.get(t, len(order)), t)):
         cids = by_tsc[t]
         vanta = sorted({v for c in cids for v in (controls[c].get("evidences") or {}).get("vanta") or []})
         mine = [(c, cells) for c, cells in rows if c["control"] in cids]
         ids = {c["id"] for c, _cells in mine}
         flat = [x for _c, cells in mine for x in cells]
-        n = {s: flat.count(s) for s in (audit.PASS, audit.FAIL, audit.MANUAL)}
+        # n/a is shown, not dropped: a row of checks that apply to no repo
+        # would otherwise print all zeros and read as a clean pass.
+        n = {s: flat.count(s) for s in (audit.PASS, audit.FAIL, audit.MANUAL, audit.NA)}
         late = sum(1 for k in overdue if k[0] in ids)
         L.append(
             f"| {t} | {', '.join(cids)} | {', '.join(vanta) or '–'} | {len(mine)} | "
-            f"{n[audit.PASS]} | {n[audit.FAIL]} | {late} | {n[audit.MANUAL]} |"
+            f"{n[audit.PASS]} | {n[audit.FAIL]} | {late} | {n[audit.MANUAL]} | {n[audit.NA]} |"
         )
     L.append("")
     if carved:
@@ -334,7 +349,7 @@ def main():
             + f" | {how} |"
         )
 
-    L += soc2_section(controls, rows, overdue, audit)
+    L += soc2_section(controls, rows, overdue, audit, reviewed)
 
     L.append("")
     L.append("---")

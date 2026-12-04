@@ -1986,14 +1986,67 @@ class Register(unittest.TestCase):
 
     def test_evidences_validated(self):
         ctrl, _checks = self.load(
-            overlay_controls="controls:\n- id: C-A\n  evidences: {tsc: [CC8.1, A1.2], vanta: [MON-2]}\n"
+            overlay_controls="controls:\n- id: C-A\n  evidences: {tsc: [CC8.1, CC7.2], vanta: [MON-2]}\n"
         )
-        self.assertEqual(ctrl["C-A"]["evidences"]["tsc"], ["CC8.1", "A1.2"])
-        for bad in ("{tsc: [CC8.l]}", "{tsc: [CC6.9]}", "{vanta: [mon2]}", "[CC8.1]", "{tsc: [CC8.1], soc: [x]}"):
+        self.assertEqual(ctrl["C-A"]["evidences"]["tsc"], ["CC8.1", "CC7.2"])
+        for bad in (
+            "{tsc: [CC8.l]}",
+            "{tsc: [CC6.9]}",
+            "{tsc: [CC8.1], vanta: [mon2]}",
+            "[CC8.1]",
+            "{tsc: [CC8.1], soc: [x]}",
+            "{tsc: [A1.2]}",
+            "{tsc: [8.1]}",
+            "{tsc: [CC8.1, CC8.1]}",
+            "{tsc: ''}",
+            "{tsc: []}",
+            "{vanta: [MON-2]}",
+        ):
             with self.subTest(bad=bad):
                 with self.assertRaises(SystemExit) as cm:
                     self.load(overlay_controls=f"controls:\n- id: C-A\n  evidences: {bad}\n")
                 self.assertIn("evidences", str(cm.exception))
+
+    def test_near_miss_evidence_keys_rejected(self):
+        """A misspelled key maps nothing, and the criterion would then read as
+        an unmapped gap with no error anywhere."""
+        with self.assertRaises(SystemExit) as cm:
+            self.load(overlay_controls="controls:\n- id: C-A\n  evidence: {tsc: [CC8.1]}\n")
+        self.assertIn("evidences:", str(cm.exception))
+        with self.assertRaises(SystemExit) as cm:
+            self.load(overlay_controls="tsc_carve_out: {CC6.4: x}\n")
+        self.assertIn("tsc_carved_out:", str(cm.exception))
+
+    def test_load_register_validates_carve_outs(self):
+        """The register's CI calls load_register alone, so a bad carve-out has
+        to fail there, not on the next consistency.py run."""
+        with self.assertRaises(SystemExit):
+            self.load(overlay_controls="tsc_carved_out: {CC6.9: x}\n")
+
+    def test_criterion_is_mapped_or_carved_never_both(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.load(
+                overlay_controls="tsc_carved_out: {CC6.4: x}\ncontrols:\n- id: C-A\n  evidences: {tsc: [CC6.4]}\n"
+            )
+        self.assertIn("not both", str(cm.exception))
+
+    def test_baseline_carries_no_mapping(self):
+        for extra in ("tsc_carved_out: {CC6.4: x}\n", ""):
+            with self.subTest(extra=extra):
+                base = self.BASE.split("checks:")[0]
+                if not extra:
+                    base = base.replace("- id: C-A\n", "- id: C-A\n  evidences: {tsc: [CC8.1]}\n", 1)
+                write(self.root, "base/CONTROLS.yaml", extra + base)
+                with self.assertRaises(SystemExit) as cm:
+                    self.load()
+                self.assertIn("overlay, not the baseline", str(cm.exception))
+
+    def test_unreviewed_overlay_carve_outs_ignored(self):
+        write(self.root, "over/CONTROLS.yaml", "tsc_carved_out: {CC6.4: x}\n")
+        self.reviewed = False
+        self.assertEqual(audit.load_tsc_carved_out(), {})
+        self.reviewed = True
+        self.assertEqual(audit.load_tsc_carved_out(), {"CC6.4": "x"})
 
     def test_tsc_carved_out_needs_a_common_criterion_and_reason(self):
         write(self.root, "over/CONTROLS.yaml", "tsc_carved_out: {CC6.4: physical access is the host's}\n")
@@ -2261,6 +2314,37 @@ class Consistency(unittest.TestCase):
             self.assertIn("CC1.1", unmapped)
             self.assertNotIn("CC6.4", unmapped)
             self.assertNotIn("CC8.1", unmapped)
+
+    def test_soc2_counts_and_unreviewed_notice(self):
+        """The counts are what an auditor reads, so each column is pinned, and
+        a criterion reached through two controls counts each check once."""
+        spec = importlib.util.spec_from_file_location("consistency_under_test", HERE / "consistency.py")
+        cons = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cons)
+        P, F, N, M = audit.PASS, audit.FAIL, audit.NA, audit.MANUAL
+        controls = {
+            "C-A": {"evidences": {"tsc": ["CC8.1"], "vanta": ["VM-1"]}},
+            "C-B": {"evidences": {"tsc": ["CC8.1", "CC7.2"]}},
+            "C-C": {},
+        }
+        rows = [
+            ({"id": "A-1", "control": "C-A"}, [P, F, N]),
+            ({"id": "B-1", "control": "C-B"}, [P, M, P]),
+            ({"id": "C-1", "control": "C-C"}, [F, F, F]),
+        ]
+        with mock.patch.object(audit, "load_tsc_carved_out", return_value={"CC6.4": "host"}):
+            body = cons.soc2_section(controls, rows, {("A-1", "b")}, audit)
+        by = {
+            ln.split("|")[1].strip(): [x.strip() for x in ln.split("|")[2:-1]] for ln in body if ln.startswith("| CC")
+        }
+        self.assertEqual(by["CC8.1"], ["C-A, C-B", "VM-1", "2", "3", "1", "1", "1", "1"])
+        self.assertEqual(by["CC7.2"], ["C-B", "–", "1", "2", "0", "0", "1", "0"])
+        self.assertEqual(list(by), ["CC7.2", "CC8.1"], "rows follow TSC order")
+        self.assertIn("- CC6.4: host", body)
+        unreviewed = cons.soc2_section(controls, rows, set(), audit, reviewed=False)
+        self.assertTrue(any("Not rendered: the register is unreviewed" in ln for ln in unreviewed))
+        self.assertFalse(any(ln.startswith("| CC") for ln in unreviewed))
+        self.assertEqual(cons.soc2_section({"C-C": {}}, rows, set(), audit), [])
 
     def test_applies_to_narrows_the_row_to_its_group(self):
         """The overlay's `applies_to: [apps]` must actually scope CI-02: repo

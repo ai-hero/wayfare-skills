@@ -108,15 +108,17 @@ STATUSES = {PASS, FAIL, NA, MANUAL, ERROR}
 SEVERITIES = ("high", "medium", "low")
 
 # The AICPA 2017 Trust Services Criteria common criteria (security), as a
-# closed set: a control's `evidences: tsc:` is validated against it, so a typo
-# such as CC8.l fails the load instead of mapping to a criterion no report
-# has, and consistency.py lists the members no control maps to.
+# closed set: a CC entry in `evidences: tsc:` or `tsc_carved_out:` must be a
+# member, so a typo such as CC8.l fails the load instead of mapping to a
+# criterion no report has, and consistency.py lists the members no control
+# maps to. Common criteria only: mapping and carve-outs then cover the same
+# set, and the unmapped list is complete. A fleet whose report adds a category
+# extends this set, not one side of it.
 TSC_COMMON = tuple(
     f"CC{n}.{i}"
     for n, count in ((1, 5), (2, 3), (3, 4), (4, 2), (5, 3), (6, 8), (7, 5), (8, 1), (9, 2))
     for i in range(1, count + 1)
 )
-_TSC_OTHER = re.compile(r"A1\.[1-3]|C1\.[12]|PI1\.[1-5]|P[1-8]\.[1-6]")
 _VANTA_ID = re.compile(r"[A-Z][A-Z0-9]*-\d+")
 
 # The repos this register governs. Explicit, and it has to be — but the
@@ -4475,6 +4477,14 @@ def load_register():
     failure, one level up."""
     base_c, over_c, reviewed = _register_pair("CONTROLS.yaml")
     base_k, over_k, _reviewed = _register_pair("CHECKS.yaml")
+    # The merge is shallow, so a baseline mapping would be replaced whole by an
+    # overlay that only adds a Vanta id, and a baseline carve-out could never
+    # be withdrawn. Which criteria a fleet's checks evidence is that fleet's
+    # call, so the mapping lives in the overlay only.
+    if base_c.get("tsc_carved_out") is not None or any("evidences" in c for c in base_c.get("controls") or []):
+        sys.exit(
+            f"{BASELINE / 'CONTROLS.yaml'}: `evidences:` and `tsc_carved_out:` belong in the fleet's overlay, not the baseline"
+        )
     ctrl = {c["id"]: dict(c) for c in base_c.get("controls") or []}
     # Unreviewed, a record for a baseline id is dropped, never merged and
     # marked MANUAL: marking it would let an unreviewed edit switch a baseline
@@ -4528,6 +4538,12 @@ def load_register():
             sys.exit(f"control {c['id']}: severity {c['severity']!r} is not one of high|medium|low")
         _no_repo_names("control", c)
         _check_evidences(c)
+    carved = load_tsc_carved_out(base_c, over_c, reviewed)
+    both = sorted({t for c in ctrl.values() for t in (c.get("evidences") or {}).get("tsc") or []} & set(carved))
+    if both:
+        sys.exit(
+            f"tsc_carved_out: {both} are also mapped by a control's evidences; a criterion is evidenced or carved out, not both"
+        )
     for k in checks:
         for f in ("id", "control", "title", "scope"):
             if not k.get(f):
@@ -4585,31 +4601,54 @@ def load_register():
 
 
 def _check_evidences(c):
+    # Controls take free-form fields, so an unknown key is not an error in
+    # general; a near miss of this one is, because it maps nothing and the
+    # criterion then reads as an unmapped gap with no error anywhere.
+    near = [k for k in c if k != "evidences" and str(k).lower().startswith("evid")]
+    if near:
+        sys.exit(f"control {c['id']}: `{near[0]}` is not a field; the evidence mapping is `evidences:`")
     ev = c.get("evidences")
     if ev is None:
         return
     where = f"control {c['id']}: evidences"
     if not isinstance(ev, dict) or set(ev) - {"tsc", "vanta"}:
         sys.exit(f"{where} must be a mapping with only `tsc:` and `vanta:` lists")
+    # The map is keyed by criterion, so a Vanta id with no criterion beside it
+    # would validate and then appear nowhere.
+    if not ev.get("tsc"):
+        sys.exit(f"{where}: `tsc:` must name at least one criterion; a Vanta id is shown only against one")
     for key, ok in (
-        ("tsc", lambda s: s in TSC_COMMON or _TSC_OTHER.fullmatch(s)),
+        ("tsc", lambda s: s in TSC_COMMON),
         ("vanta", lambda s: _VANTA_ID.fullmatch(s)),
     ):
-        vals = ev.get(key) or []
-        if not isinstance(vals, list) or not all(isinstance(v, str) and ok(v) for v in vals):
+        vals = ev.get(key)
+        if vals is None:
+            continue
+        if (
+            not isinstance(vals, list)
+            or len(set(map(str, vals))) != len(vals)
+            or not all(isinstance(v, str) and ok(v) for v in vals)
+        ):
             sys.exit(
-                f"{where}.{key}: {vals!r} — each entry must be a {'2017 TSC criterion such as CC8.1' if key == 'tsc' else 'Vanta test id such as MON-2'}"
+                f"{where}.{key}: {vals!r} — a list of distinct entries, each a {'2017 common criterion (CC1.1–CC9.2)' if key == 'tsc' else 'Vanta test id such as MON-2'}"
             )
 
 
-def load_tsc_carved_out():
+def load_tsc_carved_out(base=None, over=None, reviewed=None):
     """{criterion: reason}: CONTROLS.yaml's `tsc_carved_out:`, baseline then a
     reviewed overlay. A criterion carved out to a subservice organization is
     reported apart from the unmapped ones, so a carve-out never reads as a gap
-    and a gap never hides as a carve-out."""
-    base, over, reviewed = _register_pair("CONTROLS.yaml")
+    and a gap never hides as a carve-out. load_register calls it too, so the
+    register's CI rejects a bad carve-out before it can break a later run."""
+    if base is None:
+        base, over, reviewed = _register_pair("CONTROLS.yaml")
     out = {}
-    for where, doc in (("baseline", base), ("overlay", over if reviewed else {})):
+    for where, doc in (("baseline", base), ("overlay", over)):
+        near = [k for k in doc if k != "tsc_carved_out" and str(k).lower().startswith("tsc")]
+        if near:
+            sys.exit(f"{where} CONTROLS.yaml: `{near[0]}` is not a field; carve-outs are `tsc_carved_out:`")
+        if where == "overlay" and not reviewed:
+            continue
         d = doc.get("tsc_carved_out")
         if d is not None and not isinstance(d, dict):
             sys.exit(f"{where} CONTROLS.yaml: `tsc_carved_out:` must map a criterion to its reason")

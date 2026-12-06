@@ -58,15 +58,17 @@ reachability and call sites; it does not read the release's code. On a security
 update nothing else stands against that case. That is the trade.
 
 The rule fails safe, so it holds often: every PyPI release without attestations,
-every Go module whose tags are unsigned, every pin with no GitHub release, and
-every package new to the lockfile needs a person. That cost is intended.
+every Go module whose tags are unsigned or hosted off both GitHub and
+`go.googlesource.com`, every pin with no GitHub release, and every package new
+to the lockfile needs a person. That cost is intended.
 
 On 2026-12-06 four recurring holds became passes, each for a check a script can
 make, after a fleet-wide run held about 90 Dependabot PRs on the same handful of
 causes: a move to npm trusted publishing whose provenance names the package's
-own repo, an Actions release from a GitHub-signed merge on the default branch, a
-Go module on the Go project's own host or behind a vanity path that resolves to
-GitHub, and a same-tag digest rebuild of a Docker Official Image. Each is
+own repo and a commit on its default branch, an Actions release from a
+GitHub-signed, reviewed merge on the default branch, a Go module on the Go
+project's own host or behind a vanity path that resolves to the same GitHub repo
+as before, and a same-tag digest rebuild of a Docker Official Image. Each is
 written into the signal it changes, below. None of them touches the
 new-dependency hold or the PyPI hold, which are where a malicious package would
 get in or where the signal says nothing either way.
@@ -175,15 +177,27 @@ release. Compare the new version's publisher with the old version's:
 The npm `_npmUser` must match the previous version's, or be a name in the
 previous version's `maintainers`; a maintainer added in the new version does not
 count. A package that moves to npm trusted publishing shows the CI identity
-`GitHub Actions` as `_npmUser`. That passes when the new version carries a
-provenance attestation whose SLSA predicate (fetched from
-`.dist.attestations.url`) names as its source the repository the old version
-names (`.repository.url`, or the old version's own provenance when it had one);
-any other repository, or no attestation, holds for a person. Docker Hub keeps
-only the tag's current updater: on a tag bump compare it with the old tag's. On
-a digest bump of the same tag there is no earlier updater to read, so the signal
-cannot be read and holds, except on a Docker Official Image (`library/*`): those
-are built only by Docker's official-images pipeline from
+`GitHub Actions` as `_npmUser`. Only that exact `_npmUser.name` takes this
+exception; any other new name fails as above. It passes when the new version
+carries a provenance attestation whose SLSA predicate (fetched from
+`.dist.attestations.url`) meets both of these:
+
+- Its source repository is the one the old version names: the old version's own
+  provenance when it had one, otherwise its `.repository.url`, on `github.com`.
+  Compare `OWNER/REPO` case-insensitively after dropping a `git+` prefix and a
+  `.git` suffix. An old version that names no repository holds.
+- Its source commit (`resolvedDependencies[].digest.gitCommit`) is on that
+  repo's default branch, by the `compare` test given for Actions below. Trusted
+  publishing trusts a workflow file, not a branch, so a stolen push token can
+  publish from a branch of the real repo; only the commit shows it was merged.
+
+Any other repository, a commit off the default branch, no attestation, or a
+failed call holds for a person. Docker Hub keeps only the tag's current updater:
+on a tag bump compare it with the old tag's. On a digest bump of the same tag
+there is no earlier updater to read, so the signal cannot be read and holds,
+except on a Docker Official Image (Docker Hub's `library/` namespace, which a
+bare `FROM node` means; `library/` on any other registry is anyone's): those are
+built only by Docker's official-images pipeline from
 `docker-library/official-images`, so a same-tag rebuild there passes this
 signal, and the buffer below still measures it. A PyPI version with no
 attestation on either side has no readable publisher, which holds: a person
@@ -195,29 +209,40 @@ GitHub-hosted module, read the GitHub release `author.login` for the tag; with
 no release, read the tagged commit,
 `gh api repos/OWNER/REPO/commits/TAG --jq '{a: .author.login, c: .committer.login, v: .commit.verification.verified}'`,
 and compare with the previous tag's commit. For an Actions or pre-commit pin in
-an organization-owned repo, a different release author still passes when both
-the old and the new tag point at a commit GitHub itself signed
-(`.committer.login == "web-flow"` and `.commit.verification.verified`), and the
-new tag's commit is on the default branch
-(`gh api repos/OWNER/REPO/compare/DEFAULT...TAG --jq .status` is `identical` or
-`behind`). That shows the release came through the repo's own merge flow, not a
-push from someone's machine. Organization membership is no test: the `actions`
-maintainers keep theirs private. Anything else, or a failed call, holds. The
-logins come from commit emails the pusher chooses, so they count only when both
-commits carry a verified signature: an unverified commit on either side means
-the publisher cannot be read and holds, and a different signer fails the signal.
-Actions and pre-commit hooks with no release follow the same rule.
+an organization-owned repo, and for no other ecosystem (not a Go or Terraform
+module), a different release author still passes when both the old and the new
+pinned commit are ones GitHub itself signed (`.committer.login == "web-flow"`
+and `.commit.verification.verified`), and the new pinned commit is on the
+default branch (`gh api repos/OWNER/REPO/compare/DEFAULT...SHA --jq .status` is
+`identical` or `behind`), and that commit is the merge of a pull request
+(`gh api repos/OWNER/REPO/commits/SHA/pulls`, one with a `merged_at`) carrying
+an `APPROVED` review (`gh api repos/OWNER/REPO/pulls/N/reviews`) from a login
+other than the pull request's author. That shows the release came through the
+repo's own reviewed merge flow, not a push from someone's machine. GitHub signs
+every commit made on github.com, so `web-flow` alone also covers a stolen write
+token committing through the web or the API, or merging its own pull request
+where no review is required; the approval is what one stolen token cannot
+supply. Organization membership is no test: the `actions` maintainers keep
+theirs private. Anything else, or a failed call, holds. The logins come from
+commit emails the pusher chooses, so they count only when both commits carry a
+verified signature: an unverified commit on either side means the publisher
+cannot be read and holds, and a different signer fails the signal. Actions and
+pre-commit hooks with no release follow the same rule. The old commit is the SHA
+the diff removes, never the old tag resolved now: anyone with write access can
+move a tag onto a commit that qualifies.
 
-Judge a Go module by its `.Origin.URL`, never its module path. A vanity path
-(`go.opentelemetry.io/*`, `google.golang.org/grpc`, `go.mongodb.org/*`) whose
-`.Origin.URL` is a GitHub repo is GitHub-hosted and follows the rule above. A
-module whose `.Origin.URL` is `https://go.googlesource.com/NAME`, for module
-path `golang.org/x/NAME`, is the Go project's own and passes this signal when
-the old version had that same origin; a changed origin holds. The buffer still
-applies, measured from the proxy's `.Time`. A module hosted anywhere else has no
-readable publisher and holds. The checksum database (`sum.golang.org`) proves
-the bytes never change after the first fetch; it says nothing about who
-published them.
+Judge a Go module by its `.Origin.URL`, never its module path, and first compare
+it with the old version's: a changed or missing origin holds. Whoever controls a
+vanity path's redirect can point it at a repo they own, where they are also the
+previous tag's author, so the comparison is only meaningful inside the same
+repo. A vanity path (`go.opentelemetry.io/*`, `google.golang.org/grpc`,
+`go.mongodb.org/*`) whose `.Origin.URL` is a GitHub repo is GitHub-hosted and
+follows the rule above. A module whose `.Origin.URL` is
+`https://go.googlesource.com/NAME`, for module path `golang.org/x/NAME`, is the
+Go project's own and passes this signal. The buffer still applies, measured from
+the proxy's `.Time`. A module hosted anywhere else has no readable publisher and
+holds. The checksum database (`sum.golang.org`) proves the bytes never change
+after the first fetch; it says nothing about who published them.
 
 ### 2. Provenance not lost
 
@@ -322,8 +347,10 @@ The traps in that table:
   repo's release `published_at` for the tag, which GitHub sets, and take the
   later of the two. With no release, the age is author-reported, so on a version
   update it cannot be read and holds. A `golang.org/x/*` module on
-  `go.googlesource.com` is the exception: its tags are cut by the Go project's
-  release tooling, so `.Time` is taken as its age.
+  `go.googlesource.com` is the exception: `.Time` is taken as its age. That is
+  the tagged commit's time, not the tag's, so it can read older than the
+  release; the buffer there measures how long the code has been on the Go
+  project's branch, not how long the version has been out.
 - **An Actions pin with no GitHub release for its tag has an unreadable age.**
 - **A Docker digest bump is measured only when the PR's digest is the tag's
   current `.digest`.** Otherwise, and for any registry other than Docker Hub,

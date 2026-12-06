@@ -104,6 +104,41 @@ class WorkflowOn(unittest.TestCase):
             self.assertEqual(audit.CHECKS["CI-21"](r), (audit.PASS, ""))
 
 
+class CI15Cooldown(unittest.TestCase):
+    def check(self, *entries):
+        with tempfile.TemporaryDirectory() as d:
+            r = pathlib.Path(d)
+            text = "version: 2\nupdates:\n"
+            for eco, cooldown in entries:
+                text += f"  - package-ecosystem: {eco}\n    directory: /\n"
+                if cooldown:
+                    text += "    cooldown:\n" + "".join(f"      {k}: {v}\n" for k, v in cooldown.items())
+            write(r, ".github/dependabot.yaml", text)
+            return audit.CHECKS["CI-15"](r)
+
+    def test_one_day_passes(self):
+        self.assertEqual(self.check(("npm", {"default-days": 1}))[0], audit.PASS)
+
+    def test_old_seven_day_wait_fails(self):
+        self.assertEqual(self.check(("npm", {"default-days": 7})), (audit.FAIL, "cooldown is not 1 day: npm"))
+        self.assertEqual(self.check(("npm", {"default-days": 1, "semver-major-days": 7}))[0], audit.FAIL)
+
+    def test_one_wrong_entry_among_many_is_named(self):
+        got = self.check(("github-actions", {"default-days": 1}), ("docker", {"default-days": 7}))
+        self.assertEqual(got, (audit.FAIL, "cooldown is not 1 day: docker"))
+
+    def test_near_misses_fail(self):
+        for v in ('"1"', "0", "true", "1.0"):
+            self.assertEqual(self.check(("npm", {"default-days": v})), (audit.FAIL, "cooldown is not 1 day: npm"), v)
+
+    def test_missing_cooldown_fails(self):
+        self.assertEqual(self.check(("npm", {})), (audit.FAIL, "no cooldown: npm"))
+        self.assertEqual(self.check(("npm", {"semver-major-days": 1})), (audit.FAIL, "no cooldown: npm"))
+
+    def test_this_repo_passes(self):
+        self.assertEqual(audit.CHECKS["CI-15"](HERE.parent)[0], audit.PASS)
+
+
 class JUST04Venv(unittest.TestCase):
     def check(self, files, venv=".venv", ignore=True, track=False):
         with tempfile.TemporaryDirectory() as d:

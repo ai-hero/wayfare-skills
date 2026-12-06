@@ -39,12 +39,15 @@ controls:
     and the repo quietly stops receiving security fixes. Both halves are
     required; either alone is a false sense of safety. Moving the pins has its
     own risk: a release adopted the day it publishes can be the poisoned one,
-    caught and yanked days later. So a version update must be 7 days old when
-    adopted. A package whose update closes an open Dependabot alert has no age
-    wait, at any severity: a fresh poisoned release could ride a real advisory,
-    and limited extra checks on a security update younger than 7 days plus
-    review are what remain. Dependabot's cooldown covers version updates only, and a
-    rebase can retarget past it, so age is measured again at review
+    published from a stolen token. So every update must pass four release
+    signals: the same publisher as the previous version, provenance not lost,
+    no new install-time script, and no OpenSSF malicious-package (MAL-)
+    advisory; a signal that cannot be read holds. A version update also waits
+    1 day, because most malicious releases are pulled within hours. A package
+    whose update closes an open Dependabot alert has no wait, at any severity:
+    the signals and review are what remain. Dependabot's cooldown covers version
+    updates only and checks no signal, and a rebase can retarget past it, so
+    both are measured again at review
     (references/dependency-cooldown.md).
 
 - id: C-APPROVAL

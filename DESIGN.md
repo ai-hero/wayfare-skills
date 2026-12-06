@@ -159,8 +159,11 @@ Every audit judges `main`. The engine re-runs itself from the plugin checkout's
 branch the checkout is on, and by default it reads each audited repo at
 `origin/main` too.
 
-The 7-day age wait on a dependency release applies to version updates only; a
-package whose update closes an open Dependabot alert has none, at any severity.
+Every dependency update must pass four release signals (same publisher,
+provenance not lost, no new install-time script, no OpenSSF `MAL-` advisory), and
+a signal that cannot be read holds. Version updates also wait 1 day from publish
+time; a package whose update closes an open Dependabot alert has no wait, at any
+severity.
 `references/dependency-cooldown.md` is the rule's one home; the bot-PR procedure,
 `wayfare-ship-pr` and the security audit apply it rather than restating it.
 

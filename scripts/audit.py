@@ -1328,6 +1328,9 @@ def _(r):
     return PASS, "every catch-all group is minor+patch, semver-major is ignored, or docker is digest-pinned"
 
 
+COOLDOWN_DAY_KEYS = ("default-days", "semver-major-days", "semver-minor-days", "semver-patch-days")
+
+
 @check("CI-15")
 def _(r):
     f = yml(r / ".github", "dependabot")
@@ -1337,14 +1340,26 @@ def _(r):
     updates = doc.get("updates", []) or []
     if not updates:
         return FAIL, "no update entries"
-    # A quarantine window on version updates only — default-days is the option
-    # every ecosystem supports (docker/actions support nothing finer). Security
-    # updates for known advisories are exempt by design, so this does not slow a
-    # real patch.
-    missing = [u.get("package-ecosystem", "?") for u in updates if not (u.get("cooldown") or {}).get("default-days")]
+    # Exactly 1 day (references/dependency-cooldown.md). semgrep's registry rule
+    # asks for 7, so a longer value is the tempting "fix"; it also makes npm's
+    # min-release-age (fleet check REFSTACK-01, kept equal) refuse versions
+    # Dependabot already proposed. default-days is the option every ecosystem
+    # supports (docker/actions support nothing finer).
+    missing, wrong = [], []
+    for u in updates:
+        eco = u.get("package-ecosystem", "?")
+        cd = u.get("cooldown")
+        cd = cd if isinstance(cd, dict) else {}
+        if cd.get("default-days") is None:
+            missing.append(eco)
+        # type() rather than ==: in Python True == 1 and 1.0 == 1.
+        elif any(k in cd and not (type(cd[k]) is int and cd[k] == 1) for k in COOLDOWN_DAY_KEYS):
+            wrong.append(eco)
     if missing:
         return FAIL, "no cooldown: " + ",".join(sorted(set(missing)))
-    return PASS, "each ecosystem quarantines new releases"
+    if wrong:
+        return FAIL, "cooldown is not 1 day: " + ",".join(sorted(set(wrong)))
+    return PASS, "each ecosystem holds version updates 1 day"
 
 
 # ── template-lag helpers (TMPL-01) ──────────────────────────────────────────

@@ -3258,6 +3258,22 @@ _ARCH_CORE = ("Overview", "Tech stack", "Codemap", "Boundaries", "Invariants", "
 _ARCH_PRODUCT = ("Users", "Flows", "Interaction standards")
 
 
+def _package_ui(r):
+    """True when a Python package under a src layout carries a `ui/`:
+    `src/<pkg>/ui/`, or one level down as `<dir>/src/<pkg>/ui/`.
+
+    `<pkg>` must hold an `__init__.py`. shadcn puts its primitives at
+    `src/components/ui/`, the same shape, so without that test a component
+    library with no surface of its own would be told it needs Users and
+    Flows."""
+    return any(
+        (ui.parent / "__init__.py").is_file()
+        for pattern in ("src/*/ui", "*/src/*/ui")
+        for ui in r.glob(pattern)
+        if ui.is_dir()
+    )
+
+
 @check("ARCH-03")
 def _(r):
     f = r / "DESIGN.md"
@@ -3274,13 +3290,14 @@ def _(r):
     have = {h.strip() for h in re.findall(r"^##\s+(.+)$", text, re.M)}
     missing = [s for s in _ARCH_CORE if s not in have]
     # A user-facing surface is what makes the product sections required, and
-    # the family spells it two ways: an app repo puts the front end in `ui/`,
-    # while a repo that IS the front end (design-system) has `src/routes/` at
-    # the top. Keying on `ui/` alone silently exempted the second shape —
-    # design-system ships a registry site with routes and would have been
-    # told it needs no Users or Flows.
+    # the family spells it three ways: an app repo puts the front end in `ui/`,
+    # a repo that IS the front end (design-system) has `src/routes/` at the
+    # top, and a Python service can ship its web UI inside its package
+    # (`_package_ui`). Keying on `ui/` alone silently exempted the second
+    # shape — design-system ships a registry site with routes and would have
+    # been told it needs no Users or Flows.
     stray = []
-    if (r / "ui").is_dir() or (r / "src" / "routes").is_dir():
+    if (r / "ui").is_dir() or (r / "src" / "routes").is_dir() or _package_ui(r):
         missing += [s for s in _ARCH_PRODUCT if s not in have]
     else:
         # Present at all is the failure, filled or empty: a repo with no

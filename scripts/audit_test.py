@@ -172,6 +172,45 @@ class JUST04Venv(unittest.TestCase):
         self.assertEqual((st, detail), (audit.FAIL, "host-run: .venv/ — svc/Makefile starts a server from it"))
 
 
+class ARCH03(unittest.TestCase):
+    CORE = "".join(f"## {h}\n\nx\n\n" for h in audit._ARCH_CORE)
+    PRODUCT = "".join(f"## {h}\n\nx\n\n" for h in audit._ARCH_PRODUCT)
+
+    def check(self, files, product=False):
+        with tempfile.TemporaryDirectory() as d:
+            r = pathlib.Path(d)
+            write(r, "DESIGN.md", self.CORE + self.PRODUCT * product)
+            for rel in files:
+                write(r, rel, "")
+            return audit.CHECKS["ARCH-03"](r)
+
+    def test_each_surface_shape_requires_the_product_sections(self):
+        for files in (
+            ["ui/index.html"],
+            ["src/routes/+page.svelte"],
+            ["src/app/__init__.py", "src/app/ui/server.py"],
+            ["reference/src/app/__init__.py", "reference/src/app/ui/static/index.html"],
+        ):
+            with self.subTest(files=files):
+                self.assertEqual(
+                    self.check(files), (audit.FAIL, "missing section(s): Users, Flows, Interaction standards")
+                )
+                self.assertEqual(self.check(files, product=True), (audit.PASS, ""))
+
+    def test_a_ui_folder_outside_a_python_package_is_no_surface(self):
+        for files in (
+            ["src/components/ui/button.tsx"],
+            ["frontend/src/components/ui/button.tsx"],
+            ["a/b/src/app/__init__.py", "a/b/src/app/ui/server.py"],
+        ):
+            with self.subTest(files=files):
+                self.assertEqual(self.check(files), (audit.PASS, ""))
+                self.assertEqual(
+                    self.check(files, product=True),
+                    (audit.FAIL, "no user-facing surface, so drop: Users, Flows, Interaction standards"),
+                )
+
+
 class DOC04(unittest.TestCase):
     def check(self, setup):
         with tempfile.TemporaryDirectory() as d:

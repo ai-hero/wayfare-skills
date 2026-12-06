@@ -202,6 +202,9 @@ class ARCH03(unittest.TestCase):
             ["src/components/ui/button.tsx"],
             ["frontend/src/components/ui/button.tsx"],
             ["a/b/src/app/__init__.py", "a/b/src/app/ui/server.py"],
+            ["src/app/__init__.py", "src/app/ui"],
+            [".venv/src/dep/__init__.py", ".venv/src/dep/ui/server.py"],
+            ["node_modules/src/dep/__init__.py", "node_modules/src/dep/ui/server.py"],
         ):
             with self.subTest(files=files):
                 self.assertEqual(self.check(files), (audit.PASS, ""))

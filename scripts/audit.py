@@ -3259,18 +3259,19 @@ _ARCH_PRODUCT = ("Users", "Flows", "Interaction standards")
 
 
 def _package_ui(r):
-    """True when a Python package under a src layout carries a `ui/`:
-    `src/<pkg>/ui/`, or one level down as `<dir>/src/<pkg>/ui/`.
-
-    `<pkg>` must hold an `__init__.py`. shadcn puts its primitives at
+    """`<pkg>` must hold an `__init__.py`. shadcn puts its primitives at
     `src/components/ui/`, the same shape, so without that test a component
     library with no surface of its own would be told it needs Users and
-    Flows."""
+    Flows.
+
+    Hidden and vendored folders are skipped because `Path.glob`'s `*`, unlike
+    a shell's, matches dot-names: a pip `-e` checkout lands at
+    `.venv/src/<name>/`, and a dependency's UI is not this repo's surface."""
     return any(
         (ui.parent / "__init__.py").is_file()
         for pattern in ("src/*/ui", "*/src/*/ui")
         for ui in r.glob(pattern)
-        if ui.is_dir()
+        if ui.is_dir() and not any(p.startswith(".") or p == "node_modules" for p in ui.relative_to(r).parts)
     )
 
 

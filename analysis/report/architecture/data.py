@@ -672,10 +672,23 @@ def q_design_record_lag_anchor(con):
 
 # ---------------------------------------------------------------- Q design-record-sections
 
+# Same three shapes as audit.py's ARCH-03 (`_package_ui` for the third), read
+# from the mirror's HEAD tree. Drift between the two and the report flags as
+# `wrong` the very sections the audit requires.
+_PKG_UI = re.compile(r"((?:[^/.][^/]*/)?src/[^/.][^/]*)/(ui/.+|__init__\.py)")
+
+
 @lru_cache(maxsize=None)
 def has_ui(repo):
     tree = R.git(repo, "ls-tree", "-d", "--name-only", "HEAD", "ui", "src/routes") or ""
-    return bool(tree.strip())
+    if tree.strip():
+        return True
+    pkgs, uis = set(), set()
+    for path in (R.git(repo, "ls-tree", "-r", "--name-only", "HEAD") or "").splitlines():
+        m = _PKG_UI.fullmatch(path)
+        if m:
+            (pkgs if m.group(2) == "__init__.py" else uis).add(m.group(1))
+    return bool(pkgs & uis)
 
 
 def missing_sections(repo, sections):

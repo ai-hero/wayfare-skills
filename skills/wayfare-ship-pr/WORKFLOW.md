@@ -503,13 +503,14 @@ For each changed lockfile entry, after the Step 3a rebase:
 5. Otherwise it is a version update: read its registry publish time and compute
    when it clears, 24 hours after publish time.
 
-If a version update is too young or has an unreadable age, or a package fails or
-cannot read a signal, STOP and do not post `@auto-approve`. Print one hold line
-per package, in the reference's format, and post the same lines as one PR
-comment unless a comment from this account already carries them. The PR clears
-at the latest time. A grouped PR holds when any one package holds. A `MAL-` hit
-is a STOP with the advisory id, posted on the PR, for a person to close. In a
-goal turn the hold is `stop: awaiting-human`.
+If a version update is too young or has an unreadable age, or a package fails a
+signal (other than a `MAL-` hit) or cannot read one, STOP and do not post
+`@auto-approve`. Print one hold line per package, in the reference's format, and
+post the same lines as one PR comment unless a comment from this account already
+carries them. The PR clears at the latest time. A grouped PR holds when any one
+package holds. A `MAL-` hit is a STOP with the reference's `Release stop:` line,
+posted on the PR, for a person to close. In a goal turn either is
+`stop: awaiting-human`.
 
 #### Step 3c: a PR only a person can merge still gets the whole gate
 

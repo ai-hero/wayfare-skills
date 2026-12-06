@@ -148,7 +148,8 @@ expensive-model work):
   would pick fails a signal or one cannot be read, the plan item says which and
   that it needs a person. A bumped package that closes no alert, such as a
   parent of the vulnerable package, is a version update: it also waits 24 hours
-  from publish time, and under that the plan item names when it clears.
+  from publish time, and under that the plan item names when it clears. An npm
+  fix under a day old installs with `--min-release-age=0` (see the reference).
 - What is the correct update command for this ecosystem
   (`npm install PACKAGE@VERSION`, `uv lock && uv sync` after a `pyproject.toml`
   edit, a version pin bump in `.github/workflows/*.yml`)?

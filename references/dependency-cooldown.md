@@ -41,18 +41,26 @@ that was not tagged as an advisory. With attacks on package registries rising, a
 week behind upstream became the larger risk, so the wait went and the signals
 replaced it.
 
-The signals catch the usual shape of a registry compromise: a stolen token or a
-taken-over account publishes from a new identity, without the project's CI
-provenance, often with an install script that runs the payload the moment the
-lockfile lands. The OpenSSF malicious-packages feed (the `MAL-` advisories in
-OSV) catches a release someone has already reported. Most malicious releases are
-reported and pulled within hours, which is what the 1-day buffer on a version
-update still buys.
+The signals catch the usual shapes of a registry compromise: a release from a
+new identity, a hand publish that drops the project's CI provenance, and a new
+install script that runs the payload the moment the lockfile lands. The OpenSSF
+malicious-packages feed (the `MAL-` advisories in OSV) catches a release someone
+has already reported. Most malicious releases are reported and pulled within
+hours, which is what the 1-day buffer on a version update still buys.
 
 What none of them catch: a payload in runtime code, published by the usual
-publisher through the usual CI, and not yet reported. Review judges reachability
-and call sites; it does not read the release's code. On a security update
-nothing else stands against that case. That is the trade.
+publisher through the usual CI, and not yet reported. A stolen npm token
+publishes as the real maintainer, so on a package that never had provenance the
+publisher and provenance signals both pass it; a changed install script body
+behind an unchanged `postinstall` line passes signal 3. Only the `MAL-` feed
+and, on a version update, the buffer stand against those. Review judges
+reachability and call sites; it does not read the release's code. On a security
+update nothing else stands against that case. That is the trade.
+
+The rule fails safe, so it holds often: every PyPI release without attestations,
+every Go module whose tags are unsigned or hosted off GitHub (all of
+`golang.org/x/*`), every pin with no GitHub release, and every package new to
+the lockfile needs a person. That cost is intended.
 
 ## What Dependabot does and does not enforce
 
@@ -64,9 +72,9 @@ options reference also states that "the `cooldown` option is only available for
 
 So a Dependabot **security** PR opens at once, which is what this rule wants.
 For version updates, every `updates` entry sets `cooldown: default-days: 1`, and
-no `semver-*-days` above 1. Check CI-15 requires exactly that. semgrep's
-registry rule `dependabot-missing-cooldown` (in `--config=auto`) flags anything
-under 7 days, so each `default-days: 1` line carries
+each `semver-*-days` either absent or exactly 1. Check CI-15 requires exactly
+that. semgrep's registry rule `dependabot-missing-cooldown` (in `--config=auto`)
+flags anything under 7 days, so each `default-days: 1` line carries
 `# nosemgrep: package_managers.dependabot.dependabot-missing-cooldown.dependabot-missing-cooldown`
 on that same line. An npm project sets `min-release-age=1` in the `.npmrc`
 beside its `package-lock.json`, equal to `default-days` (check REFSTACK-01): a
@@ -88,10 +96,10 @@ cooldown, so review measures every package, whatever opened the PR.
 - **Every changed lockfile entry is a package.** That includes a transitive
   entry the PR moves or adds, and it is judged alone, so two installed copies of
   one name get two verdicts. An added entry has no old version, so it closes no
-  alert and is a version update. With no previous version to compare, its
-  publisher and provenance signals compare against the newest earlier release of
-  that package; a package with no earlier release at all is a new dependency and
-  a hold for a person.
+  alert and is a version update. An added entry whose name the old lockfile does
+  not hold at all is a new dependency and a hold for a person: comparing it with
+  its own earlier release would trust whoever published that release. An added
+  second copy of a name already in the lockfile compares with that copy.
 - **In a grouped PR, each package is judged alone.** A package that closes an
   alert skips the buffer. Any other package in the group is a version update,
   even when the PR is a security PR for another package in it. The PR passes
@@ -128,10 +136,17 @@ in the review and the hold line: a failed call must not read as "no alerts".
 ## The four signals
 
 Run every lookup with `curl -fsS` (or `gh api`). A failed call, an empty or
-`null` result where the ecosystem publishes the field, or an ecosystem missing
-from the tables below means the signal **cannot be read**, and the package
-holds. A signal the ecosystem does not have at all (an install hook on a Go
-module) is not applicable, and the table says so.
+`null` result where the ecosystem publishes the field (signal 2 names the one
+exception), or an ecosystem missing from the tables below means the signal
+**cannot be read**, and the package holds. A signal the ecosystem does not have
+at all (an install hook on a Go module) is not applicable, and the table says
+so.
+
+Check each call's status before reading its output, at every signal. Empty
+output is a valid answer for several of them (no scripts, no attestation, no
+wheel), so two failed lookups would compare equal and read as a pass;
+`npm view --json` also prints its `{"error": ...}` object on stdout. A call that
+did not succeed is a signal that cannot be read.
 
 ### 1. Same publisher as the previous version
 
@@ -141,27 +156,37 @@ release. Compare the new version's publisher with the old version's:
 | Ecosystem | Publisher |
 | -- | -- |
 | npm | `npm view PKG@VER _npmUser maintainers --json` (registry `registry.npmjs.org/PKG/VER`, `._npmUser.name` and `.maintainers[].name`) |
-| PyPI | the trusted publisher in `pypi.org/integrity/PKG/VER/FILE/provenance`, `.attestation_bundles[].publisher` (`kind`, `repository`, `workflow`) |
+| PyPI | the trusted publisher in `pypi.org/integrity/PKG/VER/FILE/provenance`, `.attestation_bundles[].publisher` (`kind`, `repository`, `workflow`), read for every file in `.urls[]` |
 | Go | no publisher in `proxy.golang.org`; see below |
 | Actions, pre-commit hooks | the GitHub release for the tag, `gh api repos/OWNER/REPO/releases/tags/TAG --jq .author.login`; with no release, the tagged commit as for Go |
+| Terraform module | the module's GitHub source repo (`.source` from `registry.terraform.io/v1/modules/NS/NAME/PROVIDER/VER`), then the tag as for Actions |
 | Terraform provider | the signing key, `registry.terraform.io/v1/providers/NS/NAME/VER/download/linux/amd64`, `.signing_keys.gpg_public_keys[].key_id` |
 | Docker Hub image | `hub.docker.com/v2/repositories/NS/REPO/tags/TAG`, `.last_updater_username` |
 
 The npm `_npmUser` must match the previous version's, or be a name in the
 previous version's `maintainers`; a maintainer added in the new version does not
-count. A PyPI version with no attestation on either side has no readable
-publisher, which holds: a person compares the project's maintainers on pypi.org.
+count. A package that moves to npm trusted publishing shows a CI identity as
+`_npmUser` and holds once, for a person to confirm the move. Docker Hub keeps
+only the tag's current updater: on a tag bump compare it with the old tag's; on
+a digest bump of the same tag there is no earlier updater to read, so the signal
+cannot be read and holds. A PyPI version with no attestation on either side has
+no readable publisher, which holds: a person compares the project's maintainers
+on pypi.org.
 
 **Go substitutes the source host for the proxy.** `proxy.golang.org` serves
 `.Origin.URL` (the repo) and `.Origin.Ref`, but not who tagged it. For a
 GitHub-hosted module, read the GitHub release `author.login` for the tag; with
 no release, read the tagged commit,
 `gh api repos/OWNER/REPO/commits/TAG --jq '{a: .author.login, c: .committer.login, v: .commit.verification.verified}'`,
-and compare with the previous tag's commit. A new committer, or a verified
-signature on the old tag that is missing on the new one, fails the signal. A
-module hosted anywhere else has no readable publisher and holds. The checksum
-database (`sum.golang.org`) proves the bytes never change after the first fetch;
-it says nothing about who published them.
+and compare with the previous tag's commit. The logins come from commit emails
+the pusher chooses, so they count only when both commits carry a verified
+signature: an unverified commit on either side means the publisher cannot be
+read and holds, and a different signer fails the signal. Actions and pre-commit
+hooks with no release follow the same rule. A module hosted anywhere else
+(including `golang.org/x/*`, mirrored but not tagged on GitHub by its
+maintainers) has no readable publisher and holds. The checksum database
+(`sum.golang.org`) proves the bytes never change after the first fetch; it says
+nothing about who published them.
 
 ### 2. Provenance not lost
 
@@ -172,13 +197,17 @@ published by hand, outside the project's CI.
   old version and absent on the new fails the signal. After checking out the PR
   head, `npm ci --ignore-scripts && npm audit signatures` must report no invalid
   signature or attestation; an invalid one fails the signal.
-- **PyPI**: the integrity endpoint above. An attestation on the old version's
-  files and none on the new fails the signal.
+- **PyPI**: the integrity endpoint above, for every file of each version. An
+  attestation on the old version's files and any new file without one fails the
+  signal. The endpoint answers 404 for a file with no attestation: here that
+  reads as "no attestation", not as a failed call.
 - **Everything else**: no registry provenance to compare. The publisher signal
   (the release author, the commit signature, the Terraform signing key) carries
   this case alone.
 
-A package that never had provenance does not fail this signal: it was not lost.
+A package with no attestation on either version passes this signal: it was not
+lost. That is the one case where an absent field is a pass rather than a field
+that cannot be read.
 
 ### 3. No new install-time script
 
@@ -189,7 +218,10 @@ lockfile lands, which is where most registry payloads live.
   A new or changed `preinstall`, `install` or `postinstall` fails the signal.
   Also read the lockfile lines the diff adds: a `hasInstallScript: true` that
   was not there before fails the signal, whichever package carries it. A script
-  list that cannot be read holds.
+  list that cannot be read holds. The signal compares the script lines, not the
+  file they run, so an existing `postinstall` keeps running new code each
+  version; the repo's `allowScripts` allowlist (fleet check REFSTACK-22) is what
+  decides which packages may run one at all.
 - **PyPI**: a version that ships only an sdist, where the previous version
   shipped wheels, runs its build backend at install. Read
   `pypi.org/pypi/PKG/VER/json`, `.urls[].packagetype`: losing `bdist_wheel`
@@ -204,24 +236,32 @@ PR head's lockfile, and fail on any `MAL-` id; other ids are ordinary
 vulnerabilities, judged as alerts are:
 
 ```bash
-osv-scanner scan source --lockfile=ui/package-lock.json --format=json \
-  | jq -r '.results[]?.packages[]?.vulnerabilities[]?.id' | grep '^MAL-'
+LOCK=ui/package-lock.json   # each lockfile the diff changes: uv.lock, go.mod, ...
+osv-scanner scan source --lockfile="$LOCK" --format=json > osv.json; RC=$?
+[ "$RC" -le 1 ] && jq -e '.results | length > 0' osv.json > /dev/null \
+  || { echo "UNREAD: osv-scanner rc=$RC on $LOCK"; exit 2; }
+jq -r '.results[].packages[]?.vulnerabilities[]?.id' osv.json | grep '^MAL-'
 ```
 
-`osv-scanner` exits non-zero whenever it finds any vulnerability, so read the
-ids, not the exit code. For one package version without the scanner, query the
-API:
+`osv-scanner` exits 1 when it finds any vulnerability and 0 when it finds none;
+any other code, or an empty `.results` (a wrong path, an unparsed lockfile), is
+a scan that did not run and holds. Only after that does an empty `grep` mean no
+`MAL-` id. For one package version without the scanner, query the API, again
+checking the call before reading the ids:
 
 ```bash
 curl -fsS https://api.osv.dev/v1/query \
-  -d '{"package":{"name":"PKG","ecosystem":"npm"},"version":"VER"}' \
-  | jq -r '.vulns[]?.id' | grep '^MAL-'
+  -d '{"package":{"name":"PKG","ecosystem":"npm"},"version":"VER"}' > q.json \
+  && jq -e 'type == "object"' q.json > /dev/null \
+  || { echo "UNREAD: OSV query failed"; exit 2; }
+jq -r '.vulns[]?.id' q.json | grep '^MAL-'
 ```
 
-OSV ecosystem names are `npm`, `PyPI`, `Go`, `GitHub Actions` and so on. A hit
-fails the signal and is not a hold: never approve, post the advisory id on the
-PR as a likely compromise, and tell a person, who closes it. A failed scan or
-query holds.
+A response with a `next_page_token` has more ids: repeat the query with that
+`page_token` until none comes back. OSV ecosystem names are `npm`, `PyPI`, `Go`,
+`GitHub Actions` and so on. A hit fails the signal and is not a hold: never
+approve, post the advisory id on the PR as a likely compromise, and tell a
+person, who closes it. A failed scan or query holds.
 
 ## Measuring the buffer
 
@@ -237,7 +277,7 @@ Dependabot's cooldown. An age that cannot be read on a version update holds.
 | Go | `proxy.golang.org/MOD/@v/VER.info`, `.Time` (see below) |
 | Terraform provider | `registry.terraform.io/v1/providers/NS/NAME/VER`, `.published_at` |
 | Terraform module | `registry.terraform.io/v1/modules/NS/NAME/PROVIDER/VER`, `.published_at` |
-| Actions | `gh api repos/OWNER/ACTION/releases/tags/TAG`, `.published_at` |
+| Actions, pre-commit hooks | `gh api repos/OWNER/REPO/releases/tags/TAG`, `.published_at` |
 | Docker Hub image | `hub.docker.com/v2/repositories/NS/REPO/tags/TAG`, `.tag_last_pushed` |
 
 The traps in that table:
@@ -249,8 +289,8 @@ The traps in that table:
   `index.golang.org` has no per-module lookup. Encode each uppercase letter in
   `MOD` as `!` plus its lowercase. For a GitHub-hosted module, also read that
   repo's release `published_at` for the tag, which GitHub sets, and take the
-  later of the two. With no release, the age is author-reported: say so in the
-  review.
+  later of the two. With no release, the age is author-reported, so on a version
+  update it cannot be read and holds.
 - **An Actions pin with no GitHub release for its tag has an unreadable age.**
 - **A Docker digest bump is measured only when the PR's digest is the tag's
   current `.digest`.** Otherwise, and for any registry other than Docker Hub,
@@ -266,7 +306,8 @@ Release hold: PKG@VER (version update, published 2026-12-05T09:14Z) clears at 20
 ```
 
 When several packages hold, the PR clears at the latest of their times. A failed
-signal, or one that cannot be read, is a hold with no time:
+signal other than a `MAL-` hit, or a signal that cannot be read, is a hold with
+no time. The severity is included when the package closes an alert:
 
 ```
 Release hold: PKG@VER (version update: new publisher alice, was bob) needs a person.
@@ -283,7 +324,12 @@ Release hold: PKG@VER (version update: alerts API failed, published 2026-12-05T0
 ```
 
 A `MAL-` hit is not a hold line. It is a stop with the advisory id, and the PR
-is left for a person to close rather than to clear.
+is left for a person to close rather than to clear:
 
-In a goal turn any hold is `stop: awaiting-human`, not `stop: failure`: nothing
-is broken, and the item keeps its status for the next run after the time.
+```
+Release stop: PKG@VER (MAL-2026-1234) likely compromised; a person closes this PR.
+```
+
+In a goal turn any hold, and a `MAL-` stop, is `stop: awaiting-human`, not
+`stop: failure`: nothing in the repo is broken, and the item keeps its status
+for the next run after the time.

@@ -163,7 +163,7 @@ Every dependency update must pass four release signals (same publisher,
 provenance not lost, no new install-time script, no OpenSSF `MAL-` advisory), and
 a signal that cannot be read holds. Version updates also wait 1 day from publish
 time; a package whose update closes an open Dependabot alert has no wait, at any
-severity. The 7-day wait this replaced was dropped on 2026-12-05.
+severity.
 `references/dependency-cooldown.md` is the rule's one home; the bot-PR procedure,
 `wayfare-ship-pr` and the security audit apply it rather than restating it.
 

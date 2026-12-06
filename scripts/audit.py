@@ -1340,19 +1340,20 @@ def _(r):
     updates = doc.get("updates", []) or []
     if not updates:
         return FAIL, "no update entries"
-    # A 1-day buffer on version updates only (references/dependency-cooldown.md);
-    # security updates for known advisories are exempt by design. Longer is a
-    # FAIL too: the 7-day wait was dropped because a week behind upstream left
-    # fixes unadopted, and npm's min-release-age must equal it (REFSTACK-01).
-    # default-days is the option every ecosystem supports (docker/actions
-    # support nothing finer).
+    # Exactly 1 day (references/dependency-cooldown.md). semgrep's registry rule
+    # asks for 7, so a longer value is the tempting "fix"; it also makes npm's
+    # min-release-age (fleet check REFSTACK-01, kept equal) refuse versions
+    # Dependabot already proposed. default-days is the option every ecosystem
+    # supports (docker/actions support nothing finer).
     missing, wrong = [], []
     for u in updates:
         eco = u.get("package-ecosystem", "?")
-        cd = u.get("cooldown") or {}
-        if not cd.get("default-days"):
+        cd = u.get("cooldown")
+        cd = cd if isinstance(cd, dict) else {}
+        if cd.get("default-days") is None:
             missing.append(eco)
-        elif any(cd.get(k) not in (None, 1) for k in COOLDOWN_DAY_KEYS):
+        # type() rather than ==: in Python True == 1 and 1.0 == 1.
+        elif any(k in cd and not (type(cd[k]) is int and cd[k] == 1) for k in COOLDOWN_DAY_KEYS):
             wrong.append(eco)
     if missing:
         return FAIL, "no cooldown: " + ",".join(sorted(set(missing)))

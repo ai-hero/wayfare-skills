@@ -361,6 +361,44 @@ mkdir -p "$FLEET/ghost/.plans/items"
 srv hero_ready_items "$FLEET/ghost/.plans" >/dev/null 2>"$TMP/err"; check "fail: a repo with no project is an error" "1" "$?"
 case "$(cat "$TMP/err")" in *"ghost"*"$URL"*|*"$URL"*"ghost"*) check "fail: and it names the repo and the server" ok ok ;; *) check "fail: and it names the repo and the server" "names ghost" "$(cat "$TMP/err")" ;; esac
 
+# ---------- a checkout whose folder name is not its project's slug --------------
+
+# Wayfare reserves slugs such as `drift`, so the drift checkout's project is
+# `drift-repo`; `project` under `## Wayfare` in its own HERO.md names it. The
+# stub's `drift` project is a decoy the lookup must not pick.
+DRIFT="$FLEET/drift"; mkdir -p "$DRIFT/.plans/items"
+printf '# Hero Configuration\n\n## Repository\n\n- default-branch: main\n\n## Wayfare\n\n- source-repo: .\n- project: drift-repo # drift is reserved\n' > "$DRIFT/HERO.md"
+cp "$STUB_DIR/projects.json" "$TMP/projects.saved"
+cat > "$STUB_DIR/projects.json" <<'EOF'
+{"framing":"x","projects":[{"id":"p-drift","slug":"drift","name":"Not this one"},{"id":"p-drift-repo","slug":"drift-repo","name":"Drift"}]}
+EOF
+check "slug: the HERO.md field names the project" "drift-repo" "$(hero_srv_slug "$DRIFT")"
+check "slug: without it the folder name is the slug" "app" "$(hero_srv_slug "$APP")"
+reset; srv hero_ready_items "$DRIFT/.plans" >/dev/null 2>&1
+check "slug: a read asks for the named project's items" "items url=https://wf.test ws=ws-1 [--project-id] [p-drift-repo]" "$(calls | grep '^items' | head -1)"
+reset; srv hero_item_set 2 priority p1 "$DRIFT" >/dev/null 2>&1
+check "slug: a write goes to the named project" "p-drift-repo" "$(jq -r '.project_id // empty' "$STUB_DIR/payload.update-item" 2>/dev/null)"
+cp "$STUB_DIR/fleet.json" "$TMP/fleet.saved"
+cat > "$STUB_DIR/fleet.json" <<'EOF'
+{"framing":"x","data":{"groups":[],"rows":[{"project":{"slug":"app"}},{"project":{"slug":"drift-repo"}}]}}
+EOF
+check "slug: a fleet row's path is the checkout that names the project" "$(printf 'app\t%s\tnone\t\ndrift-repo\t%s\tnone\t' "$FLEET/app" "$DRIFT")" "$(srv hero_fleet_repos "$FLEET")"
+check "slug: and so is the row's path field" "$DRIFT" "$(srv hero_fleet_repo_field drift-repo path "$FLEET")"
+mkdir -p "$FLEET/drift-old" "$FLEET/odd"; cp "$DRIFT/HERO.md" "$FLEET/drift-old/HERO.md"
+printf '# Hero Configuration\n\n## Wayfare\n\n- project: odd/one\n' > "$FLEET/odd/HERO.md"
+check "slug: two checkouts naming one project keep the first in folder order" "$FLEET/drift-old" "$(srv hero_fleet_repo_field drift-repo path "$FLEET" 2>"$TMP/err")"
+check "slug: and both are named on stderr" "1" "$(grep -c "$FLEET/drift-old and $DRIFT both name project 'drift-repo'" "$TMP/err")"
+check "slug: a checkout whose value is not a slug is reported, not dropped unseen" "1" "$(grep -c "$FLEET/odd is left out" "$TMP/err")"
+rm -rf "$FLEET/drift-old" "$FLEET/odd"
+cp "$TMP/fleet.saved" "$STUB_DIR/fleet.json"
+printf '# Hero Configuration\n\n## Wayfare\n\n- project: drift/repo\n' > "$DRIFT/HERO.md"
+reset; srv hero_ready_items "$DRIFT/.plans" >/dev/null 2>"$TMP/err"; check "slug: a value that is not a slug is an error" "1" "$?"
+check "slug: and the server is not asked for any project" "" "$(calls)"
+case "$(cat "$TMP/err")" in *"drift/repo"*"not a project slug"*) check "slug: and it names the value" ok ok ;; *) check "slug: and it names the value" "names drift/repo" "$(cat "$TMP/err")" ;; esac
+printf '# Hero Configuration\n\n## Repository\n\n- project: drift-repo\n' > "$DRIFT/HERO.md"
+check "slug: the field counts only under ## Wayfare" "drift" "$(hero_srv_slug "$DRIFT")"
+cp "$TMP/projects.saved" "$STUB_DIR/projects.json"
+
 # ---------- fields the server has no value for fail loudly, never read the files --
 
 loud() { # NAME COMMAND... : rc 1, nothing on stdout, stderr names the function

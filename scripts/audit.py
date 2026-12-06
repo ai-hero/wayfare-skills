@@ -1328,6 +1328,9 @@ def _(r):
     return PASS, "every catch-all group is minor+patch, semver-major is ignored, or docker is digest-pinned"
 
 
+COOLDOWN_DAY_KEYS = ("default-days", "semver-major-days", "semver-minor-days", "semver-patch-days")
+
+
 @check("CI-15")
 def _(r):
     f = yml(r / ".github", "dependabot")
@@ -1337,14 +1340,25 @@ def _(r):
     updates = doc.get("updates", []) or []
     if not updates:
         return FAIL, "no update entries"
-    # A quarantine window on version updates only — default-days is the option
-    # every ecosystem supports (docker/actions support nothing finer). Security
-    # updates for known advisories are exempt by design, so this does not slow a
-    # real patch.
-    missing = [u.get("package-ecosystem", "?") for u in updates if not (u.get("cooldown") or {}).get("default-days")]
+    # A 1-day buffer on version updates only (references/dependency-cooldown.md);
+    # security updates for known advisories are exempt by design. Longer is a
+    # FAIL too: the 7-day wait was dropped because a week behind upstream left
+    # fixes unadopted, and npm's min-release-age must equal it (REFSTACK-01).
+    # default-days is the option every ecosystem supports (docker/actions
+    # support nothing finer).
+    missing, wrong = [], []
+    for u in updates:
+        eco = u.get("package-ecosystem", "?")
+        cd = u.get("cooldown") or {}
+        if not cd.get("default-days"):
+            missing.append(eco)
+        elif any(cd.get(k) not in (None, 1) for k in COOLDOWN_DAY_KEYS):
+            wrong.append(eco)
     if missing:
         return FAIL, "no cooldown: " + ",".join(sorted(set(missing)))
-    return PASS, "each ecosystem quarantines new releases"
+    if wrong:
+        return FAIL, "cooldown is not 1 day: " + ",".join(sorted(set(wrong)))
+    return PASS, "each ecosystem holds version updates 1 day"
 
 
 # ── template-lag helpers (TMPL-01) ──────────────────────────────────────────

@@ -7,11 +7,14 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    # Quarantine a release before adopting it. Security advisories are exempt
-    # from `schedule` and `cooldown` alike — those PRs open as soon as the
-    # advisory lands, which is the case this delay must not slow down.
+    # Hold a version update 1 day after its release. Security advisories are
+    # exempt from `schedule` and `cooldown` alike — those PRs open as soon as the
+    # advisory lands, which is the case this delay must not slow down. The
+    # semgrep registry rule wants 7 days; the 1-day value and the release
+    # signals that replaced the week are in references/dependency-cooldown.md,
+    # and the suppression must stay on the `default-days` line semgrep reports.
     cooldown:
-      default-days: 7
+      default-days: 1  # nosemgrep: package_managers.dependabot.dependabot-missing-cooldown.dependabot-missing-cooldown
     groups:
       actions-minor-patch:
         patterns: ["*"]
@@ -25,7 +28,7 @@ updates:
     schedule:
       interval: monthly
     cooldown:
-      default-days: 7
+      default-days: 1  # nosemgrep: package_managers.dependabot.dependabot-missing-cooldown.dependabot-missing-cooldown
     groups:
       publishing-minor-patch:
         patterns: ["*"]
@@ -38,7 +41,7 @@ updates:
     schedule:
       interval: monthly
     cooldown:
-      default-days: 7
+      default-days: 1  # nosemgrep: package_managers.dependabot.dependabot-missing-cooldown.dependabot-missing-cooldown
     groups:
       pre-commit-minor-patch:
         patterns: ["*"]

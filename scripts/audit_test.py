@@ -104,6 +104,30 @@ class WorkflowOn(unittest.TestCase):
             self.assertEqual(audit.CHECKS["CI-21"](r), (audit.PASS, ""))
 
 
+class CI15Cooldown(unittest.TestCase):
+    def check(self, cooldown):
+        with tempfile.TemporaryDirectory() as d:
+            r = pathlib.Path(d)
+            entry = "  - package-ecosystem: npm\n    directory: /\n"
+            if cooldown:
+                entry += "    cooldown:\n" + "".join(f"      {k}: {v}\n" for k, v in cooldown.items())
+            write(r, ".github/dependabot.yaml", "version: 2\nupdates:\n" + entry)
+            return audit.CHECKS["CI-15"](r)
+
+    def test_one_day_passes(self):
+        self.assertEqual(self.check({"default-days": 1})[0], audit.PASS)
+
+    def test_old_seven_day_wait_fails(self):
+        self.assertEqual(self.check({"default-days": 7}), (audit.FAIL, "cooldown is not 1 day: npm"))
+        self.assertEqual(self.check({"default-days": 1, "semver-major-days": 7})[0], audit.FAIL)
+
+    def test_missing_cooldown_fails(self):
+        self.assertEqual(self.check({}), (audit.FAIL, "no cooldown: npm"))
+
+    def test_this_repo_passes(self):
+        self.assertEqual(audit.CHECKS["CI-15"](HERE.parent)[0], audit.PASS)
+
+
 class JUST04Venv(unittest.TestCase):
     def check(self, files, venv=".venv", ignore=True, track=False):
         with tempfile.TemporaryDirectory() as d:

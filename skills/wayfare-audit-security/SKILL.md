@@ -141,14 +141,14 @@ expensive-model work):
 - Which fixed release may we adopt today? Read
   `../../references/dependency-cooldown.md` before naming the version for a
   hand-made fix (an override, a transitive bump, a manifest edit). A release at
-  or past the alert's first patched version closes the alert and has no age
-  wait, at any severity; one younger than 7 days gets the reference's two extra
-  checks. You choose the version here, so prefer the newest fixed release at
-  least 7 days old, and go younger only when none exists. If the release you
-  would pick fails a check, the plan item says which check and that it needs a
-  person. A bumped package that closes no alert, such as a parent of the
-  vulnerable package, is a version update: under 7 days, the plan item names the
-  date it clears.
+  or past the alert's first patched version closes the alert and has no wait, at
+  any severity; it still has to pass the reference's four release signals (same
+  publisher, provenance not lost, no new install-time script, no `MAL-`
+  advisory). Pick the newest fixed release that passes them. If the release you
+  would pick fails a signal or one cannot be read, the plan item says which and
+  that it needs a person. A bumped package that closes no alert, such as a
+  parent of the vulnerable package, is a version update: it also waits 24 hours
+  from publish time, and under that the plan item names when it clears.
 - What is the correct update command for this ecosystem
   (`npm install PACKAGE@VERSION`, `uv lock && uv sync` after a `pyproject.toml`
   edit, a version pin bump in `.github/workflows/*.yml`)?

@@ -149,7 +149,7 @@ something other than what the file says:
     the command (`--package`, `-p`, `--from`) is given: `--with` only adds a
     dependency, so the package after it is still checked. Those launchers fetch
     the package each run with the person's credentials in reach, and an unpinned
-    one skips the cooldown on new releases.
+    one skips the release checks on new versions.
 07. **A `person` step has a `check`**, so it can read as done; without one every
     later `apply` would stop at it again. One whose `why` is `secret` runs in a
     separate terminal (`terminal: separate`).

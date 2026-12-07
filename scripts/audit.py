@@ -2234,6 +2234,9 @@ _ROOT_OK = re.compile(
     r"|package(-lock)?\.json|tsconfig.*\.json|components\.json|registry\.json"
     r"|vite\.config\.ts|playwright\.config\.ts|eslint.*\.(js|mjs|ts)|firebase\.json"
     r"|uv\.lock|pyproject\.toml|terraform\.auto\.tfvars\.example|.*\.code-workspace"
+    # REFSTACK-31 requires the one mise.toml at the root, where mise and CI read it, and mise
+    # writes mise.lock beside it; flagging either failed every repo that obeys REFSTACK-31.
+    r"|mise\.(toml|lock)"
     r")$"
 )
 

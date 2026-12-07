@@ -3455,6 +3455,10 @@ class RuleNotSpelling(unittest.TestCase):
         st, detail = self.verdict("PLACE-04", r)
         self.assertEqual((st, detail), (audit.FAIL, "notes.txt"))
 
+    def test_place04_mise_toml_at_root(self):
+        r = self.repo({"mise.toml": "[tools]\n", "mise.lock": "", "README.md": "# x\n"})
+        self.assertEqual(self.verdict("PLACE-04", r)[0], audit.PASS)
+
     # published-files: PLACE-04 and REL-01
     PUBLISHED = "# HERO\n\n## Repository\n- default-branch: main\n- published-files: {}\n"
     CHANGELOG_STYLE = "# Registry changes\n\n## 2026-10-19\n- the token endpoint moved\n"

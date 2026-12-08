@@ -2234,6 +2234,9 @@ _ROOT_OK = re.compile(
     r"|package(-lock)?\.json|tsconfig.*\.json|components\.json|registry\.json"
     r"|vite\.config\.ts|playwright\.config\.ts|eslint.*\.(js|mjs|ts)|firebase\.json"
     r"|uv\.lock|pyproject\.toml|terraform\.auto\.tfvars\.example|.*\.code-workspace"
+    # mise reads mise.toml from the project root and writes mise.lock beside it, so a repo that
+    # pins its tools with mise cannot move either under docs/.
+    r"|mise\.(toml|lock)"
     r")$"
 )
 

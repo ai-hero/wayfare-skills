@@ -24,7 +24,12 @@ One physical tool on the library's shelves. Two identical drills are two tools.
 
 - **loan:** one-to-many; at most one loan is open at a time.
 
+## Instances
+
+The seeds hold a free drill, a held ladder, tools on loan, a returned drill
+waiting for its check, and (v2) a checked saw back on the shelf.
+
 ## Rules
 
 - Only an `available` tool can be reserved.
-- A `returned` tool is not `available` until its condition is recorded.
+- (v2) A `returned` tool is not `available` until its condition is recorded.

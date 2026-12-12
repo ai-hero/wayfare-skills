@@ -36,6 +36,6 @@ its check, and one checked return.
 
 ## Rules
 
-- A loan cannot be created without `due_on`.
+- (v2) A loan cannot be created without `due_on`.
 - A loan is open until `returned_on` is set, and closed only once
   `condition_on_return` is recorded too.

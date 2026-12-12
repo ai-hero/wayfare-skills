@@ -22,14 +22,15 @@ screen:returns-desk@1, component:condition-check@1, persona:shift-volunteer@1
 
 ## Composites
 
-Added: condition-check. Registry parts first used: radio-group, progress.
+Added: condition-check. Registry parts first used: list, radio-group, progress.
 
 ## Data model
 
 `migration.sql`: `loan.due_on` and `loan.condition_on_return`, and
 `tool.last_checked_on`. `due_on` is required for a new loan; loans opened before
 this version keep none. `seed.sql`: the drill returned four days ago still
-waiting, due dates on the open loans, one checked return.
+waiting, one loan opened in v2 with its due date (the v1 loans keep none), one
+checked return.
 
 ## Contract
 

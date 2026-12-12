@@ -144,11 +144,12 @@ context, what they need from the screens, and what frustrates them today.
   hard-coded arrays. Screens read data only through typed functions
   (`listLoans()`, `recordCondition()`): **those signatures are the contract**
   the app implements against its real backend, with the same names, arguments,
-  return shapes and error codes. A **Reset data** control reseeds; a **Force
-  state** control raises the error states inside the data call, because errors
-  are not rows the app stores; a **Composites** page draws every composite in
-  every state; a **Roadmap** page shows the versions; and `?v=ID` shows the
-  design as of that version, with nothing later.
+  return shapes and error codes. No data function takes the person as an
+  argument; the app reads it from the verified session. A **Reset data** control
+  reseeds; a **Force state** control raises the error states inside the data
+  call, because errors are not rows the app stores; a **Composites** page draws
+  every composite in every state; a **Roadmap** page shows the versions; and
+  `?v=ID` shows the design as of that version, with nothing later.
 - **Roadmap:** `roadmap.yaml` lists the versions in build order, each with `id`,
   `slug`, `title`, `goal`, `status` (`shipped`, `current` or `planned`; at most
   one `current`) and `features`.
@@ -179,10 +180,13 @@ that crosses two aggregates is an id reference, never a copy. A table headed
 adopts no such table.
 
 The schema at version N is every migration from 1 to N, in order, and there is
-no second copy of it anywhere. When the app's store is not SQL, a migration is
-**implemented, not run**: each column becomes a field, each `CHECK` a validation
-in the store, each index an index with the same leading keys
-(`wayfare-model-data`). Its meaning is binding; its SQL syntax is not.
+no second copy of it anywhere. A migration's `-- entity:` header names the id
+version that was current when that migration was written, so v1's SQL can say
+`loan@1` while the entity file, and every spec's pin, is at `loan@2`. When the
+app's store is not SQL, a migration is **implemented, not run**: each column
+becomes a field, each `CHECK` a validation in the store, each index an index
+with the same leading keys (`wayfare-model-data`). Its meaning is binding; its
+SQL syntax is not.
 
 Seeds cover the states that matter: empty, one row, many rows (enough to page),
 long text. Errors come from Force state, not from rows.
@@ -197,8 +201,8 @@ per row, so `goal: more-loans@1` and `goal: tools-that-work@1` sit at the top of
 `strategy.md`. **Put a blank line between header lines**: a Markdown formatter
 such as mdformat joins adjacent lines into one paragraph, and a joined header
 defines nothing. `README.md`, `CHANGELOG.md`, `roadmap.yaml` and the files under
-`versions/` carry none; a version's `spec.md` opens with the `Reference:` line
-of what it builds.
+`versions/` carry none; a version's `spec.md` carries the `Reference:` line of
+what it builds.
 
 | Kind | Home | Defined in |
 | -- | -- | -- |
@@ -385,11 +389,11 @@ Each skill carries a few lines that point here; none restates the format.
 | -- | -- |
 | wayfare-grill-idea, wayfare-one-shot | **Propose the reference edit first, then pin it.** Before the plan, read the files the work touches. When the reference already says what the work builds, pin those files at their current versions. When the work changes what a file means, the first Subtask is that edit (with its bump and changelog line), shown to the person with the plan, and the pin names the new version. When no file covers it, propose the new file at `@1` the same way. When the edit is to a business or organization fact, the first Subtask is the fleet PR and the app item depends on it. A pin `hero_reference_resolve` prints as `unresolved: no fleet reference` is stated in the plan as an unverified business layer; nothing is written in its place. The pin is the first line of the item's `## Context`. |
 | wayfare-write-handoff | Carries the item's `Reference:` line into the handoff unchanged, and pins what the session changed in `reference/`. |
-| wayfare-build-task | Before the first edit, runs `hero_reference_resolve` on the item and reads every pinned file. A pin behind its file is checked against the changelog entries between; one that contradicts the plan, or a pin with no file, is a Step 2 ambiguity. An unresolved fleet pin is reported as an unverified business layer and the build continues. |
+| wayfare-build-task | In a repo with `roadmap.yaml`, builds only the first version not yet `shipped`, in the order *Building from the design* gives. Before the first edit, runs `hero_reference_resolve` on the item and reads every pinned file. A pin behind its file is checked against the changelog entries between; one that contradicts the plan, or a pin with no file, is a Step 2 ambiguity. An unresolved fleet pin is reported as an unverified business layer and the build continues. |
 | wayfare-push-pr | Passes the PR body through `hero_reference_pr_body`, which adds the branch's `Reference:` line under the summary. |
 | wayfare-review-pr | Flags a behavior change whose PR has no `Reference:` line, and each `hero_reference_code_paths` hit, as Important; warns on each `hero_reference_unbumped` file whose diff changed meaning. |
 | wayfare-sync-plan | Reports `hero_reference_stale` as **reference-stale** in the source lane, quoting the changelog entries. |
 | wayfare-init-repo | Offers `hero_reference_scaffold` once, only when the repo has no `reference/`. |
-| wayfare-model-data | Starts from the entities the work touches: identity, grain, attributes, relationships, rules. |
+| wayfare-model-data | Starts from the entities the work touches: identity, grain, aggregate, attributes, relationships, rules. With a roadmap, implements the target version's `migration.sql` in the store (implemented, not run) and builds only the attributes and rules marked for that version or earlier. |
 | wayfare-recomponentize-ui | Starts from the screens and components in `flows/`, their states included. |
 | wayfare-sync-product, wayfare-sync-architecture | State the line between `PRODUCT.md`, `DESIGN.md` and `reference/` (*Where the line sits*). |

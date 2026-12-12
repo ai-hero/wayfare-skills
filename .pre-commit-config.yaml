@@ -81,16 +81,17 @@ repos:
   # paragraph by hand. --number keeps `1. 2. 3.` lists as written (mdformat
   # rewrites them all to `1.` otherwise); --compact-tables stops it padding
   # every table cell, which would make each one-cell edit a whole-table diff.
-  # 0.7.22, not 1.0: mdformat-tables has no release that installs beside 1.0.
+  # No mdformat-tables: mdformat-gfm 1.0 ships the tables extension and
+  # --compact-tables, and mdformat-tables pins mdformat<0.8, so adding it back
+  # makes this hook's environment unresolvable.
   - repo: https://github.com/hukkin/mdformat
-    rev: 83dc2ce5ca115d3390b9b5561d2898366faf0742  # frozen: 0.7.22
+    rev: 82912cdaea4fb830f751504486a7879c70526547  # frozen: 1.0.0
     hooks:
       - id: mdformat
         args: [--wrap, "80", --number, --compact-tables]
         additional_dependencies:
           - mdformat-gfm==1.0.0
-          - mdformat-frontmatter==2.1.2
-          - mdformat-tables==1.0.0
+          - mdformat-frontmatter==2.2.0
         # DESIGN.md's line 3 is the Source ref anchor, a fixed one-line grammar
         # that ARCH-02 and the architecture skills match exactly. It is longer
         # than 80 characters, and --wrap splits it onto line 4, after which

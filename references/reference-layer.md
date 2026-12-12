@@ -2,10 +2,11 @@
 
 A reference describes the product as it is meant to be, top-down, before any
 code exists for it: the customer's business and organization, then each app's
-personas, entities, processes, UX flow, and a throwaway prototype. An agent that
-builds from a mockup sees one state of one screen; the reference also gives it
-the entities, the rules, the steps and the business reasons that the mockup
-hides. The reference is what the production app is built from, so every field
+personas, entities, processes, UX flow, and a clickable prototype built from the
+design system. An agent that builds from a mockup sees one state of one screen;
+the reference also gives it the entities, the rules, the steps and the business
+reasons that the mockup hides. The reference is the app's **design**: the
+production app is built from it, one roadmap version at a time, so every field
 below is one a lower layer or the build consumes.
 
 **Everything here applies only when the repo has `reference/`.** Every skill
@@ -25,7 +26,7 @@ cites the fleet by pin.
 | Home | Where | Holds |
 | -- | -- | -- |
 | fleet repo | `reference/` beside `FLEET.md` and the compliance register, in the register checkout every machine clones as `.fleet/` | `business/` (vision, strategy, market, value streams, capabilities) and `organization/` (structure, roles, governance) |
-| app repo | `reference/` at the repo root | `personas/`, `entities/`, `processes/`, `flows/`, `prototype/` |
+| app repo | `reference/` at the repo root | `personas/`, `entities/`, `processes/`, `flows/`, `prototype/`, `roadmap.yaml`, `versions/` |
 
 One customer has one fleet repo. A second repo per customer beside the register
 was rejected (two pins, two clones, an arbitrary split), and so was business in
@@ -53,7 +54,8 @@ placeholder, is what `hero_reference_fleet_scaffold` writes.
 | 2. Entities | identity, grain, attributes, relationships, rules, owned or separate | `entities/NAME.md` |
 | 3. Processes | purpose, the stage it realizes, steps, actor, the entities each step touches | `processes/NAME.md` |
 | 4. UX flow | per screen: what it loads, what it places, its states; per component: what it takes, its affordances | `flows/screens/NAME.md`, `flows/components/NAME.md` |
-| 5. Prototype | a runnable click-through on in-browser SQLite, cheap enough to throw away | `prototype/` |
+| 5. Prototype | the clickable design: screens composed from the design system's registry, on in-browser SQLite, at any roadmap version | `prototype/` |
+| 6. Roadmap | every version of the app in build order (shipped, current, planned), each with its spec, its data model change, its seed and its feature flags | `roadmap.yaml`, `versions/ID-SLUG/` |
 
 ## The fields
 
@@ -112,22 +114,82 @@ context, what they need from the screens, and what frustrates them today.
 ### Entities, processes, flows, prototype
 
 - **Entity:** owned by this app or by another system; identity; grain (one per
-  what); an attribute table (name, type, required, notes); relationships with
-  cardinality; rules a build must enforce.
+  what); the aggregate it belongs to, and whether it is the root; the roadmap
+  version it arrived in (`Since:`); an attribute table (name, type, required,
+  since, notes); relationships with cardinality; the instances the seeds hold
+  (which cases, not the rows); rules a build must enforce.
 - **Process:** a purpose line; `realizes: value-stream:ID@VERSION stage N`;
   `uses:` the capabilities; `follows:` the governance decisions it carries out;
   and a step table (step id, actor as a persona pin, the entity or field it
   touches, what happens).
-- **Screen:** `serves:` process steps; `for:` the personas who use it; **Loads**
-  (what, when, and what it refreshes); **Places** (the components); **States**
-  (each with when and what it shows, error states included).
-- **Component:** `used on:` screens; **Takes**; **Affordances**, each with its
-  condition, the call, the field it changes and where the person lands;
-  **States**.
-- **Prototype:** a README carrying the header, `schema.sql` written from the
-  entities, `seed.sql` that reaches every state the flows name, and a docked
-  guided tour that walks the processes. It is rebuilt from the seed on every
-  start and keeps nothing.
+- **Screen:** `serves:` process steps; `for:` the personas who use it; `Since:`;
+  **Loads** (what, when, and what it refreshes); **Places** (the components);
+  **States** (each with when and what it shows, error states included); **Built
+  from** (the composites, registry blocks and registry primitives it uses, so
+  the build reuses them instead of rebuilding them).
+- **Component:** a composite, this app's own piece built only from registry
+  parts. `used on:` screens; `Since:`; `Registry:` (`composite`, or
+  `proposed-for-registry` when the registry lacks something the app needs:
+  design it here, never inside a screen, and move it upstream by a design system
+  PR); **Takes**; **Affordances**, each with its condition, the call, the field
+  it changes and where the person lands; **States**, covering default, loading,
+  empty and error wherever they apply; **Built from**.
+- **Prototype:** a README carrying the header and how to run it. Screens and
+  composites are built from the design system's registry, installed into the
+  prototype by its CLI and never edited, at a pinned registry release; the
+  prototype's copies are its own, never the app's, so the design can show a part
+  the app has not installed and an app that is ahead does not drag the design
+  along. No one-off styling, no colour literals, no arbitrary values. It runs on
+  SQLite in the browser, built from the versions' migrations and seeds, never on
+  hard-coded arrays. Screens read data only through typed functions
+  (`listLoans()`, `recordCondition()`): **those signatures are the contract**
+  the app implements against its real backend, with the same names, arguments,
+  return shapes and error codes. No data function takes the person as an
+  argument; the app reads it from the verified session. A **Reset data** control
+  reseeds; a **Force state** control raises the error states inside the data
+  call, because errors are not rows the app stores; a **Composites** page draws
+  every composite in every state; a **Roadmap** page shows the versions; and
+  `?v=ID` shows the design as of that version, with nothing later.
+- **Roadmap:** `roadmap.yaml` lists the versions in build order, each with `id`,
+  `slug`, `title`, `goal`, `status` (`shipped`, `current` or `planned`; at most
+  one `current`) and `features`.
+- **Version:** `versions/ID-SLUG/` holds `spec.md` (a `Reference:` line pinning
+  what it builds, user stories, the screens and composites it adds or changes,
+  its data contract additions, what is out of scope), `migration.sql` (only this
+  version's change), `seed.sql` (this version's instances) and `flags.json` (the
+  **whole** feature set visible at this version, not a delta). Planned versions
+  are designed too, at least their key screens.
+
+### The logical model
+
+The entities and the versions' SQL together are the app's **logical model**:
+entities, attributes, instances, relationships and aggregates.
+
+| Part | In an entity file | In SQL |
+| -- | -- | -- |
+| Entity | the file | a `CREATE TABLE`, headed `-- entity: ID@VERSION` |
+| Attribute | a row in Attributes, with the version it arrived in | a column, with its `CHECK`s |
+| Instance | the Instances section names the cases | the rows in the seeds |
+| Relationship | Relationships, with cardinality | `REFERENCES`, or a join table |
+| Aggregate | which aggregate it belongs to, and whether it is the root | an `-- aggregate:` line on the root's table |
+
+An **aggregate** is the unit written together. In a document store it is one
+document: what sits inside one aggregate may be embedded, and a relationship
+that crosses two aggregates is an id reference, never a copy. A table headed
+`-- external:` mocks data another service owns; the app reads that service and
+adopts no such table.
+
+The schema at version N is every migration from 1 to N, in order, and there is
+no second copy of it anywhere. A migration's `-- entity:` header names the id
+version that was current when that migration was written, so v1's SQL can say
+`loan@1` while the entity file, and every spec's pin, is at `loan@2`. When the
+app's store is not SQL, a migration is **implemented, not run**: each column
+becomes a field, each `CHECK` a validation in the store, each index an index
+with the same leading keys (`wayfare-model-data`). Its meaning is binding; its
+SQL syntax is not.
+
+Seeds cover the states that matter: empty, one row, many rows (enough to page),
+long text. Errors come from Force state, not from rows.
 
 ## Headers, pins and versions
 
@@ -138,7 +200,9 @@ fleet file that is a table of ids (`strategy.md`, `market.md`,
 per row, so `goal: more-loans@1` and `goal: tools-that-work@1` sit at the top of
 `strategy.md`. **Put a blank line between header lines**: a Markdown formatter
 such as mdformat joins adjacent lines into one paragraph, and a joined header
-defines nothing. `README.md` and `CHANGELOG.md` carry none.
+defines nothing. `README.md`, `CHANGELOG.md`, `roadmap.yaml` and the files under
+`versions/` carry none; a version's `spec.md` carries the `Reference:` line of
+what it builds.
 
 | Kind | Home | Defined in |
 | -- | -- | -- |
@@ -159,6 +223,11 @@ rewriting one.
 
 - **Versions are integers**, `@1`, `@2`, one per id. A section has no version of
   its own.
+- **An id version is not a roadmap version.** A roadmap version (`v2`) is a
+  release of the app: what ships together. An id version (`entity: loan@2`) is
+  one file's meaning. A file always describes its latest design, planned
+  versions included; a row, state or affordance that arrives in a later roadmap
+  version says so (`Since: v2`, `(v2)`), so a build of v1 skips it.
 - **Bump only when the meaning changes**: something a build pinned to the old
   version would now do wrong. An attribute, a relationship or its cardinality, a
   rule, a process step or its order, what a screen loads, a screen state, what
@@ -203,10 +272,26 @@ Work points at the reference; the reference never points at the work.
 - **A reference file names no code path.** No `src/...`, no file the build will
   write, nothing that moves when the code does. The reference and the code meet
   only at names: entity attributes, process step ids, screen and component ids,
-  call names. The prototype's own files are inside `reference/` and are exempt.
+  call names, and the prototype's data function names. The prototype's own files
+  are inside `reference/` and are exempt, but a spec names the data functions,
+  never the prototype file that holds them.
 
 When the build finds the reference wrong, the reference changes in the same PR,
 with its bump and its changelog line, and the pin names the new version.
+
+## Building from the design
+
+A build of an app with a roadmap builds one version at a time:
+
+1. Read `roadmap.yaml`. Build only the first version whose status is not
+   `shipped`; stop when there is none.
+2. Open the prototype at `?v=ID` and read `versions/ID-SLUG/spec.md`. That is
+   the target.
+3. Implement that version's migration in the store, implement its data contract
+   against the real backend, and build the screens from the parts their **Built
+   from** lists name.
+4. Done means the app at version N matches the prototype at `?v=N`. The same PR
+   sets that version's status to `shipped`; then stop.
 
 ## Resolving a pin
 
@@ -257,8 +342,9 @@ team can read and never in this plugin.
 ## Starting a reference
 
 `hero_reference_scaffold [ROOT]` writes the app home: `README.md` pointing here,
-an empty `CHANGELOG.md`, and an empty folder for each app layer (`personas/`,
-`entities/`, `processes/`, `flows/screens/`, `flows/components/`, `prototype/`).
+an empty `CHANGELOG.md`, an empty `roadmap.yaml`, and an empty folder for each
+app layer (`personas/`, `entities/`, `processes/`, `flows/screens/`,
+`flows/components/`, `prototype/`, `versions/`).
 `hero_reference_fleet_scaffold [ROOT]`, run in the fleet repo, writes the fleet
 home: `README.md`, `CHANGELOG.md`, and every business and organization file with
 every field a placeholder. Placeholder headers are upper case (`role: ROLE@1`),
@@ -303,11 +389,11 @@ Each skill carries a few lines that point here; none restates the format.
 | -- | -- |
 | wayfare-grill-idea, wayfare-one-shot | **Propose the reference edit first, then pin it.** Before the plan, read the files the work touches. When the reference already says what the work builds, pin those files at their current versions. When the work changes what a file means, the first Subtask is that edit (with its bump and changelog line), shown to the person with the plan, and the pin names the new version. When no file covers it, propose the new file at `@1` the same way. When the edit is to a business or organization fact, the first Subtask is the fleet PR and the app item depends on it. A pin `hero_reference_resolve` prints as `unresolved: no fleet reference` is stated in the plan as an unverified business layer; nothing is written in its place. The pin is the first line of the item's `## Context`. |
 | wayfare-write-handoff | Carries the item's `Reference:` line into the handoff unchanged, and pins what the session changed in `reference/`. |
-| wayfare-build-task | Before the first edit, runs `hero_reference_resolve` on the item and reads every pinned file. A pin behind its file is checked against the changelog entries between; one that contradicts the plan, or a pin with no file, is a Step 2 ambiguity. An unresolved fleet pin is reported as an unverified business layer and the build continues. |
+| wayfare-build-task | In a repo with `roadmap.yaml`, builds only the first version not yet `shipped`, in the order *Building from the design* gives. Before the first edit, runs `hero_reference_resolve` on the item and reads every pinned file. A pin behind its file is checked against the changelog entries between; one that contradicts the plan, or a pin with no file, is a Step 2 ambiguity. An unresolved fleet pin is reported as an unverified business layer and the build continues. |
 | wayfare-push-pr | Passes the PR body through `hero_reference_pr_body`, which adds the branch's `Reference:` line under the summary. |
 | wayfare-review-pr | Flags a behavior change whose PR has no `Reference:` line, and each `hero_reference_code_paths` hit, as Important; warns on each `hero_reference_unbumped` file whose diff changed meaning. |
 | wayfare-sync-plan | Reports `hero_reference_stale` as **reference-stale** in the source lane, quoting the changelog entries. |
 | wayfare-init-repo | Offers `hero_reference_scaffold` once, only when the repo has no `reference/`. |
-| wayfare-model-data | Starts from the entities the work touches: identity, grain, attributes, relationships, rules. |
+| wayfare-model-data | Starts from the entities the work touches: identity, grain, aggregate, attributes, relationships, rules. With a roadmap, implements the target version's `migration.sql` in the store (implemented, not run) and builds only the attributes and rules marked for that version or earlier. |
 | wayfare-recomponentize-ui | Starts from the screens and components in `flows/`, their states included. |
 | wayfare-sync-product, wayfare-sync-architecture | State the line between `PRODUCT.md`, `DESIGN.md` and `reference/` (*Where the line sits*). |

@@ -15,4 +15,4 @@ follows: decision:loan-rules@1
 | -- | -- | -- | -- |
 | find | persona:weekend-member@1 | tool (read) | browses or searches the catalog; only `available` tools can be chosen |
 | reserve | persona:weekend-member@1 | tool.status (update) | holds the tool for a pickup day; it becomes `reserved` |
-| hand-over | persona:shift-volunteer@1 | loan (create), tool.status (update) | records the loan with its due date; the tool becomes `on-loan` |
+| hand-over | persona:shift-volunteer@1 | loan (create), tool.status (update) | records the loan, and (v2) its due date; the tool becomes `on-loan` |

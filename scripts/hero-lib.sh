@@ -2962,7 +2962,8 @@ _hero_reference_changelog() { # DIR
 }
 
 # Write the app's minimal reference/ tree: a README pointing at the rule doc,
-# an empty CHANGELOG, and one kept folder per app layer. Business and
+# an empty CHANGELOG, an empty roadmap.yaml, and one kept folder per app layer
+# (versions/ included). Business and
 # organization are not written here: they live in the fleet repo
 # (hero_reference_fleet_scaffold). Refuses (rc 1) a repo that already has
 # reference/, so it can never overwrite someone's reference.
@@ -2970,16 +2971,21 @@ hero_reference_scaffold() { # [ROOT]
   local root d
   root=${1:-$(hero_root)}
   if [ -e "$root/reference" ]; then echo "hero_reference_scaffold: $root/reference exists; nothing written" >&2; return 1; fi
-  for d in personas entities processes flows/screens flows/components prototype; do
+  for d in personas entities processes flows/screens flows/components prototype versions; do
     mkdir -p "$root/reference/$d" && : >"$root/reference/$d/.gitkeep" || return 1
   done
   printf '%s\n' '# reference/' '' \
-    'What this app is meant to be, written before the code: personas, entities,' \
-    'processes, UX flow, and a throwaway prototype. The business and organization' \
-    "they cite live in the fleet repo's reference/. The format is wayfare's" \
+    "This app's design, written before the code: personas, entities, processes," \
+    'UX flow, and a clickable prototype built from the design system, versioned' \
+    'as a roadmap (roadmap.yaml, versions/). The business and organization they' \
+    "cite live in the fleet repo's reference/. The format is wayfare's" \
     'references/reference-layer.md: every file opens with `KIND: ID@VERSION`,' \
     'versions bump only when the meaning changes, and each bump adds a line to' \
     'CHANGELOG.md.' >"$root/reference/README.md" || return 1
+  printf '%s\n' '# The versions of this app, in build order: id, slug, title, goal,' \
+    '# status (shipped, current or planned) and features. Each has a folder' \
+    '# versions/<id>-<slug>/ holding spec.md, migration.sql, seed.sql, flags.json.' \
+    'versions: []' >"$root/reference/roadmap.yaml" || return 1
   _hero_reference_changelog "$root/reference"
 }
 
@@ -3068,15 +3074,22 @@ _hero_reference_index_dir() { # DIR
 # The `kind:id@version` pins on the `Reference:` lines of FILE (`-` for stdin),
 # one per line, first seen first. rc 1 when nothing is pinned.
 hero_reference_pins() { # FILE...
+  # A Reference: line runs to the next blank line: mdformat wraps a long one at
+  # 80 columns, and reading only its first physical line drops the pins that
+  # wrapped, with no error.
   awk '
-    /^Reference:[[:space:]]/ {
-      n = split(substr($0, 11), parts, ",")
+    function take(s,   n, j, p, parts) {
+      n = split(s, parts, ",")
       for (j = 1; j <= n; j++) {
         p = parts[j]; gsub(/^[[:space:]`]+|[[:space:]`.]+$/, "", p)
         sub(/^capabilities:/, "capability:", p)
         if (p ~ /^[a-z][a-z-]*:[a-z0-9][a-z0-9-]*@[0-9]+$/ && !(p in got)) { got[p] = 1; print p; found = 1 }
       }
     }
+    FNR == 1 { inref = 0 }
+    /^Reference:[[:space:]]/ { inref = 1; take(substr($0, 11)); next }
+    inref && /^[[:space:]]*$/ { inref = 0; next }
+    inref { take($0) }
     END { exit found ? 0 : 1 }
   ' "$@"
 }

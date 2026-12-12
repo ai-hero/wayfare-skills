@@ -91,6 +91,8 @@ check "pins: in order, from the Reference line" $'screen:returns-desk@1\nentity:
 check "pins: deduplicated across files" $'screen:returns-desk@1\nentity:loan@2\nprocess:return-tool@2' \
   "$(hero_reference_pins "$WITH/.plans/items/001-t.md" "$WITH/.plans/items/002-t.md")"
 check "pins: stdin" "entity:tool@1" "$(printf 'x\nReference: `entity:tool@1`.\n' | hero_reference_pins -)"
+check "pins: a wrapped Reference: line keeps every pin" "entity:tool@1 screen:catalog@1 persona:member@2" \
+  "$(printf 'Reference: entity:tool@1,\nscreen:catalog@1, persona:member@2\n\nlater, entity:loan@9\n' | hero_reference_pins - | tr '\n' ' ' | sed 's/ $//')"
 check "pins: a mention mid-line is not a pin" "1" "$(printf 'see Reference: entity:tool@1\n' | hero_reference_pins - >/dev/null; echo $?)"
 
 # What build-task reads before its first edit.
@@ -239,8 +241,8 @@ hero_reference_scaffold "$WITH" 2>/dev/null; check "scaffold: refuses a repo tha
 check "scaffold: leaves that reference byte for byte" "$before" "$(find "$WITH/reference" -type f | sort | xargs cat | cksum)"
 mkdir -p "$TMP/fresh"
 hero_reference_scaffold "$TMP/fresh"; check "scaffold: writes into a repo without one" "0" "$?"
-check "scaffold: README, CHANGELOG and one kept folder per app layer" \
-  "CHANGELOG.md README.md entities/.gitkeep flows/components/.gitkeep flows/screens/.gitkeep personas/.gitkeep processes/.gitkeep prototype/.gitkeep" \
+check "scaffold: README, CHANGELOG, an empty roadmap and one kept folder per app layer" \
+  "CHANGELOG.md README.md entities/.gitkeep flows/components/.gitkeep flows/screens/.gitkeep personas/.gitkeep processes/.gitkeep prototype/.gitkeep roadmap.yaml versions/.gitkeep" \
   "$(cd "$TMP/fresh/reference" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 check "scaffold: an empty tree indexes nothing" "" "$(hero_reference_index "$TMP/fresh")"
 

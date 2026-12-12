@@ -25,6 +25,10 @@ A neighbor who has joined the library and may borrow tools.
 
 - **loan:** one-to-many.
 
+## Instances
+
+The seeds hold a member with past loans and a member at the three-loan limit.
+
 ## Rules
 
 - A member may hold at most three open loans at once.

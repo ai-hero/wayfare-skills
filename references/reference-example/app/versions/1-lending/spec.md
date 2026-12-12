@@ -1,7 +1,6 @@
-# v1: Borrow and return
+# v1: Find and reserve
 
-**Status:** shipped. **Goal:** a member finds an available tool and reserves it;
-a volunteer hands it over and takes it back.
+**Status:** shipped. **Goal:** a member finds an available tool and reserves it.
 
 Reference: entity:member@1, entity:tool@1, entity:loan@2, process:borrow-tool@1,
 screen:catalog@1, component:tool-card@2, persona:weekend-member@1
@@ -14,7 +13,6 @@ or with no version.
 
 - As a weekend member, I see which tools are free and reserve one.
 - As a weekend member at the three-loan limit, I am told to return a tool first.
-- As a shift volunteer, I hand a reserved tool over and take it back.
 
 ## Screens
 
@@ -24,8 +22,8 @@ or with no version.
 
 ## Composites
 
-Added: tool-card. Registry parts first used: card, button, badge, skeleton,
-empty.
+Added: tool-card. Registry parts first used: the `app-shell` block; card,
+button, badge, skeleton, empty.
 
 ## Data model
 
@@ -42,5 +40,6 @@ limit.
 
 ## Out of scope
 
-- Checking a returned tool (v2).
+- Hand-over and returns: the desk records them on paper until v2 brings the
+  returns desk, so no v1 screen serves `borrow-tool.hand-over` or `return-tool`.
 - Due dates (v2).

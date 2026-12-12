@@ -3,8 +3,8 @@
 versions:
   - id: 1
     slug: lending
-    title: Borrow and return
-    goal: A member finds an available tool and reserves it; a volunteer hands it over and takes it back.
+    title: Find and reserve
+    goal: A member finds an available tool and reserves it.
     status: shipped
     features: [catalog, lending]
 

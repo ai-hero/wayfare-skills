@@ -2962,7 +2962,8 @@ _hero_reference_changelog() { # DIR
 }
 
 # Write the app's minimal reference/ tree: a README pointing at the rule doc,
-# an empty CHANGELOG, and one kept folder per app layer. Business and
+# an empty CHANGELOG, an empty roadmap.yaml, and one kept folder per app layer
+# (versions/ included). Business and
 # organization are not written here: they live in the fleet repo
 # (hero_reference_fleet_scaffold). Refuses (rc 1) a repo that already has
 # reference/, so it can never overwrite someone's reference.
@@ -3073,15 +3074,22 @@ _hero_reference_index_dir() { # DIR
 # The `kind:id@version` pins on the `Reference:` lines of FILE (`-` for stdin),
 # one per line, first seen first. rc 1 when nothing is pinned.
 hero_reference_pins() { # FILE...
+  # A Reference: line runs to the next blank line: mdformat wraps a long one at
+  # 80 columns, and reading only its first physical line drops the pins that
+  # wrapped, with no error.
   awk '
-    /^Reference:[[:space:]]/ {
-      n = split(substr($0, 11), parts, ",")
+    function take(s,   n, j, p, parts) {
+      n = split(s, parts, ",")
       for (j = 1; j <= n; j++) {
         p = parts[j]; gsub(/^[[:space:]`]+|[[:space:]`.]+$/, "", p)
         sub(/^capabilities:/, "capability:", p)
         if (p ~ /^[a-z][a-z-]*:[a-z0-9][a-z0-9-]*@[0-9]+$/ && !(p in got)) { got[p] = 1; print p; found = 1 }
       }
     }
+    FNR == 1 { inref = 0 }
+    /^Reference:[[:space:]]/ { inref = 1; take(substr($0, 11)); next }
+    inref && /^[[:space:]]*$/ { inref = 0; next }
+    inref { take($0) }
     END { exit found ? 0 : 1 }
   ' "$@"
 }

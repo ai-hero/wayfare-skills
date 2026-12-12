@@ -239,8 +239,8 @@ hero_reference_scaffold "$WITH" 2>/dev/null; check "scaffold: refuses a repo tha
 check "scaffold: leaves that reference byte for byte" "$before" "$(find "$WITH/reference" -type f | sort | xargs cat | cksum)"
 mkdir -p "$TMP/fresh"
 hero_reference_scaffold "$TMP/fresh"; check "scaffold: writes into a repo without one" "0" "$?"
-check "scaffold: README, CHANGELOG and one kept folder per app layer" \
-  "CHANGELOG.md README.md entities/.gitkeep flows/components/.gitkeep flows/screens/.gitkeep personas/.gitkeep processes/.gitkeep prototype/.gitkeep" \
+check "scaffold: README, CHANGELOG, an empty roadmap and one kept folder per app layer" \
+  "CHANGELOG.md README.md entities/.gitkeep flows/components/.gitkeep flows/screens/.gitkeep personas/.gitkeep processes/.gitkeep prototype/.gitkeep roadmap.yaml versions/.gitkeep" \
   "$(cd "$TMP/fresh/reference" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
 check "scaffold: an empty tree indexes nothing" "" "$(hero_reference_index "$TMP/fresh")"
 

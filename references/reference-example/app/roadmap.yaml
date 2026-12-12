@@ -1,0 +1,16 @@
+# The lending app's versions, in build order. A build takes the first version
+# whose status is not shipped, and only that one.
+versions:
+  - id: 1
+    slug: lending
+    title: Borrow and return
+    goal: A member finds an available tool and reserves it; a volunteer hands it over and takes it back.
+    status: shipped
+    features: [catalog, lending]
+
+  - id: 2
+    slug: returns-desk
+    title: Check every return
+    goal: Every returned tool is checked before it goes back on loan, and every new loan has a due date.
+    status: current
+    features: [returns-desk, due-dates]

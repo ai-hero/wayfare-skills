@@ -7,16 +7,18 @@ One physical tool on the library's shelves. Two identical drills are two tools.
 - **Owned by:** this app.
 - **Identity:** `tool_id`, the number on the tag fixed to the tool.
 - **Grain:** one per physical tool.
+- **Aggregate:** tool, the root.
+- **Since:** v1.
 
 ## Attributes
 
-| Attribute | Type | Required | Notes |
-| -- | -- | -- | -- |
-| tool_id | string | yes | the tag number |
-| name | string | yes | for example "cordless drill" |
-| category | string | yes | one of `power`, `hand`, `garden`, `ladder` |
-| status | enum | yes | `available`, `reserved`, `on-loan`, `returned`, `in-repair`, `retired` |
-| last_checked_on | date | no | set by the returns desk's condition check |
+| Attribute | Type | Required | Since | Notes |
+| -- | -- | -- | -- | -- |
+| tool_id | string | yes | v1 | the tag number |
+| name | string | yes | v1 | for example "cordless drill" |
+| category | string | yes | v1 | one of `power`, `hand`, `garden`, `ladder` |
+| status | enum | yes | v1 | `available`, `reserved`, `on-loan`, `returned`, `in-repair`, `retired` |
+| last_checked_on | date | no | v2 | set by the returns desk's condition check |
 
 ## Relationships
 

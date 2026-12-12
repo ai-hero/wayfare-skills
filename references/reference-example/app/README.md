@@ -16,9 +16,12 @@ to be. Its business and organization are not here; they live in the fleet repo
 | `processes/return-tool.md` | `process: return-tool@2` | processes |
 | `flows/screens/catalog.md` | `screen: catalog@1` | UX flow |
 | `flows/screens/returns-desk.md` | `screen: returns-desk@1` | UX flow |
-| `flows/components/tool-card.md` | `component: tool-card@1` | UX flow |
+| `flows/components/tool-card.md` | `component: tool-card@2` | UX flow |
 | `flows/components/condition-check.md` | `component: condition-check@1` | UX flow |
-| `prototype/README.md` | `prototype: tool-library@1` | prototype |
+| `prototype/README.md` | `prototype: tool-library@2` | prototype |
+| `roadmap.yaml` | none | roadmap: v1 `lending` shipped, v2 `returns-desk` current |
+| `versions/1-lending/` | none | v1: `spec.md`, `migration.sql`, `seed.sql`, `flags.json` |
+| `versions/2-returns-desk/` | none | v2: the same four files |
 
-`CHANGELOG.md` records the two bumps so far: `entity:loan@2` and
-`process:return-tool@2`.
+`CHANGELOG.md` records the bumps so far: `entity:loan@2`,
+`process:return-tool@2`, `component:tool-card@2` and `prototype:tool-library@2`.

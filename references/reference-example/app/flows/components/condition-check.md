@@ -4,6 +4,11 @@ component: condition-check@1
 
 used on: returns-desk
 
+Since: v2
+
+Registry: proposed-for-registry. A stepped questionnaire (one question at a
+time, a count of what is left) is not in the registry and other apps need one.
+
 ## Takes
 
 - the returned tool: tool.tool_id, name, category
@@ -24,3 +29,8 @@ used on: returns-desk
 - **answering:** the current question and how many are left
 - **saving:** the buttons are disabled
 - **save failed:** the answers are kept and a Try again button shows
+
+## Built from
+
+- **Registry primitives:** `radio-group` (each answer), `progress` (questions
+  left), `button`

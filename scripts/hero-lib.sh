@@ -2970,16 +2970,21 @@ hero_reference_scaffold() { # [ROOT]
   local root d
   root=${1:-$(hero_root)}
   if [ -e "$root/reference" ]; then echo "hero_reference_scaffold: $root/reference exists; nothing written" >&2; return 1; fi
-  for d in personas entities processes flows/screens flows/components prototype; do
+  for d in personas entities processes flows/screens flows/components prototype versions; do
     mkdir -p "$root/reference/$d" && : >"$root/reference/$d/.gitkeep" || return 1
   done
   printf '%s\n' '# reference/' '' \
-    'What this app is meant to be, written before the code: personas, entities,' \
-    'processes, UX flow, and a throwaway prototype. The business and organization' \
-    "they cite live in the fleet repo's reference/. The format is wayfare's" \
+    "This app's design, written before the code: personas, entities, processes," \
+    'UX flow, and a clickable prototype built from the design system, versioned' \
+    'as a roadmap (roadmap.yaml, versions/). The business and organization they' \
+    "cite live in the fleet repo's reference/. The format is wayfare's" \
     'references/reference-layer.md: every file opens with `KIND: ID@VERSION`,' \
     'versions bump only when the meaning changes, and each bump adds a line to' \
     'CHANGELOG.md.' >"$root/reference/README.md" || return 1
+  printf '%s\n' '# The versions of this app, in build order: id, slug, title, goal,' \
+    '# status (shipped, current or planned) and features. Each has a folder' \
+    '# versions/<id>-<slug>/ holding spec.md, migration.sql, seed.sql, flags.json.' \
+    'versions: []' >"$root/reference/roadmap.yaml" || return 1
   _hero_reference_changelog "$root/reference"
 }
 

@@ -1,8 +1,12 @@
-component: tool-card@1
+component: tool-card@2
 
 # ToolCard
 
 used on: catalog
+
+Since: v1
+
+Registry: composite
 
 ## Takes
 
@@ -20,3 +24,11 @@ used on: catalog
 - **available:** the Reserve button
 - **held:** "Held for you", no button
 - **at limit:** "Return a tool to reserve another", no button
+- **loading:** a skeleton card while the page loads
+- **reserving:** the Reserve button is disabled
+- **reserve failed:** "Someone else just reserved it" when the tool is no longer
+  available, otherwise "Could not reserve" with Try again
+
+## Built from
+
+- **Registry primitives:** `card`, `button`, `badge` (status), `skeleton`

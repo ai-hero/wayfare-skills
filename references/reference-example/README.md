@@ -11,7 +11,7 @@ The example has two folders because the format has two homes:
 | Folder | Stands for | Holds |
 | -- | -- | -- |
 | [fleet/](./fleet/) | `reference/` in the library's fleet repo, beside `FLEET.md` | business (vision, strategy, market, value streams, capabilities) and organization (structure, roles, governance) |
-| [app/](./app/) | `reference/` in the library's lending app | personas, entities, processes, UX flow, prototype |
+| [app/](./app/) | `reference/` in the library's lending app | personas, entities, processes, UX flow, prototype, roadmap and versions |
 
 Every pin in `app/` resolves to a file in `fleet/` or `app/` at that version.
 
@@ -44,5 +44,9 @@ click through that step before any code exists.
 - A build that needs a new role, say a volunteer who only runs repair evenings,
   starts with a fleet PR that adds the role at `@1`; the app item pins it and
   depends on that PR, which merges first.
+- The roadmap's first version that is not shipped is v2, `returns-desk`. A build
+  takes that one only: it implements `versions/2-returns-desk/migration.sql` in
+  the store, the `recordCondition` contract against the backend, and the returns
+  desk from ConditionCheck, then marks v2 shipped in the same PR.
 - An item planned last month and pinned to `entity:loan@1` is listed as stale,
   with the `entity:loan@2` changelog line that says what it must re-check.

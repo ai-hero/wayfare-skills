@@ -46,11 +46,16 @@ If `NO_MONGO` printed, report that this skill does not apply and stop. If
 
 **Start from the reference when there is one.** When `hero_reference_dir`
 succeeds and `reference/entities/` holds files, read the entities the work
-touches before any code: identity, grain, attributes, relationships and rules
-are the model to build, and a field the change needs that no entity names is a
-reference edit first, with its bump
-([reference-layer.md](../../references/reference-layer.md)). Without the folder,
-start from the code as below.
+touches before any code: identity, grain, aggregate, attributes, relationships
+and rules are the model to build, and a field the change needs that no entity
+names is a reference edit first, with its bump
+([reference-layer.md](../../references/reference-layer.md)). One aggregate is
+one document: embed only inside it, and reference across aggregates by id. When
+`reference/roadmap.yaml` exists, the target version's
+`reference/versions/ID-SLUG/migration.sql` is the change to implement: each
+column a field, each `CHECK` a validation, each index an index with the same
+leading keys. It is implemented, never run, and an attribute or rule marked for
+a later version is left out. Without the folder, start from the code as below.
 
 ## Step 1: Find this repo's versions of the helpers
 

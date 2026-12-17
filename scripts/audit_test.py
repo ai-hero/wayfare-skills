@@ -3882,6 +3882,93 @@ class SENTRY06(unittest.TestCase):
         self.assertIn("not wrapped", detail)
 
 
+class HLT04(unittest.TestCase):
+    def run_on(self, files):
+        with tempfile.TemporaryDirectory() as d:
+            r = git_repo(pathlib.Path(d), "app")
+            for rel, text in files.items():
+                write(r, rel, text)
+            git(r, "add", "-A")
+            git(r, "commit", "-q", "-m", "x")
+            return audit.CHECKS["HLT-04"](r)
+
+    def test_a_probe_workflow_is_not_a_handler(self):
+        st, detail = self.run_on({".github/workflows/readyz-probe.yaml": "on: push\n"})
+        self.assertEqual(st, audit.NA, detail)
+
+    def test_the_json_logger_and_console_both_count(self):
+        for call in ('log.error("readyz: x")', "logger.warn(\n  `readyz: ${d}`)", 'console.error("readyz: x")'):
+            st, detail = self.run_on({"src/lib/server/health.ts": f"  {call}\n"})
+            self.assertEqual(st, audit.PASS, f"{call}: {detail}")
+
+    def test_a_silent_handler_fails(self):
+        st, _ = self.run_on({"src/lib/server/health.ts": 'catch { status = "fail" }\n'})
+        self.assertEqual(st, audit.FAIL)
+
+    def test_a_log_call_in_a_comment_or_a_test_does_not_count(self):
+        st, _ = self.run_on(
+            {
+                "src/lib/server/health.ts": '// log.error("readyz: x")\n/*\n log.error("readyz: x")\n*/\n',
+                "src/lib/server/health.test.ts": 'console.error("readyz: x")\n',
+            }
+        )
+        self.assertEqual(st, audit.FAIL)
+
+    def test_a_monitors_log_does_not_cover_a_silent_probe(self):
+        for call in ('log.error("health: auth went down")', 'Sentry.logger.error("readyz: x")'):
+            st, _ = self.run_on({"src/lib/server/health.ts": f'catch {{ status = "fail" }}\n{call}\n'})
+            self.assertEqual(st, audit.FAIL, call)
+
+
+class SENTRY03(unittest.TestCase):
+    INIT = "Sentry.init({\n  release: __SENTRY_RELEASE__,\n});\n"
+    VITE = (
+        "const appVersion = readVersion();\n"
+        "const release = sentryRelease(appVersion);\n"
+        "export default defineConfig({\n"
+        "  define: {\n"
+        "    __APP_VERSION__: JSON.stringify(appVersion),\n"
+        "    __SENTRY_RELEASE__: JSON.stringify(release),\n  },\n"
+        '  maps: ["./.output/**/*.map"],\n'
+        "  plugins: [sentryVitePlugin({ release: {\n    // why } it is passed\n    name: release,\n  } })],\n"
+        "});\n"
+    )
+
+    def run_on(self, init, vite):
+        with tempfile.TemporaryDirectory() as d:
+            r = git_repo(pathlib.Path(d), "app")
+            write(r, "ui/src/lib/sentry.ts", init)
+            write(r, "ui/vite.config.ts", vite)
+            git(r, "add", "-A")
+            git(r, "commit", "-q", "-m", "x")
+            return audit.CHECKS["SENTRY-03"](r)
+
+    def test_the_bundle_version_passes(self):
+        st, detail = self.run_on("Sentry.init({ release: __APP_VERSION__ });\n", "")
+        self.assertEqual(st, audit.PASS, detail)
+
+    def test_a_constant_derived_from_the_version_passes(self):
+        st, detail = self.run_on(self.INIT, self.VITE)
+        self.assertEqual(st, audit.PASS, detail)
+
+    def test_a_constant_that_breaks_either_half_fails(self):
+        for name, vite in {
+            "not from the version": self.VITE.replace("sentryRelease(appVersion)", "process.env.TAG"),
+            "upload tags another name": self.VITE.replace("name: release", "name: other"),
+            "upload name only in a comment": self.VITE.replace("    name: release", "    // name: release"),
+            "an environment override wins": self.VITE.replace("= sentry", "= process.env.R || sentry"),
+            "version from elsewhere": self.VITE.replace("= readVersion()", "= process.env.npm_package_version"),
+            "upload name only in a block comment": self.VITE.replace("name: release", '/* name: release, */ name: "x"'),
+            "never defined": "export default {};\n",
+        }.items():
+            st, _ = self.run_on(self.INIT, vite)
+            self.assertEqual(st, audit.FAIL, name)
+
+    def test_a_runtime_value_fails(self):
+        st, _ = self.run_on("Sentry.init({ release: cfg.release || undefined });\n", self.VITE)
+        self.assertEqual(st, audit.FAIL)
+
+
 class REF01(unittest.TestCase):
     """An app's fleet pins are checked against the register's origin/main,
     not its working tree: the fleet PR merges first, so a fact that exists

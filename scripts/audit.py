@@ -2838,10 +2838,21 @@ def _release_constant_is_the_version(r):
         version = re.search("__APP_VERSION__" + define, code)
         if not release or not version:
             continue
+        # A second define, behind a spread, can replace the first.
+        if len(re.findall(r"__SENTRY_RELEASE__[\"']?\s*:", code)) != 1:
+            return False
 
         def value(name):
-            m = re.search(rf"^const\s+{re.escape(name)}\s*=\s*([^;\n]+?)\s*;?\s*$", code, re.M)
-            return m.group(1) if m else ""
+            lines = [" ".join(line.split()) for line in code.splitlines() if line.strip()]
+            head = f"const {name} = "
+            for line, after in zip(lines, [*lines[1:], ""]):
+                if line.startswith(head):
+                    # Without the semicolon, a next line opening with an operator
+                    # continues the value, and it may read the environment.
+                    if not line.endswith(";") and not re.match(r"[\w}\])@#\"']|$", after):
+                        return ""
+                    return line.removeprefix(head).removesuffix(";").rstrip()
+            return ""
 
         rel_var, ver = release.group(1), version.group(1)
         if ver != "readVersion()" and value(ver) != "readVersion()":
@@ -2861,7 +2872,7 @@ def _(r):
     src = f.read_text()
     if re.search(r"release\s*:\s*(__APP_VERSION__|appVersion)", src):
         return PASS, "release == bundle version string"
-    if re.search(r"^\s*release\s*:\s*__SENTRY_RELEASE__\s*,", src, re.M):
+    if re.search(r"^\s*release\s*:\s*__SENTRY_RELEASE__\s*,", _js_uncommented(src), re.M):
         if _release_constant_is_the_version(r):
             return PASS, "release derived from the bundle version, the same string the upload tags"
         return FAIL, (

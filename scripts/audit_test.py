@@ -3959,14 +3959,31 @@ class SENTRY03(unittest.TestCase):
             "an environment override wins": self.VITE.replace("= sentry", "= process.env.R || sentry"),
             "version from elsewhere": self.VITE.replace("= readVersion()", "= process.env.npm_package_version"),
             "upload name only in a block comment": self.VITE.replace("name: release", '/* name: release, */ name: "x"'),
+            "the value continues with a call": self.VITE.replace(
+                "(appVersion);\n", "(appVersion)\n  .concat(process.env.X);\n"
+            ),
+            "the value continues with an operator": self.VITE.replace(
+                "(appVersion);\n", "(appVersion)\n  + process.env.X;\n"
+            ),
+            "a second define replaces it": self.VITE.replace(
+                "  },\n  maps", "    ...(process.env.R && { __SENTRY_RELEASE__: process.env.R }),\n  },\n  maps"
+            ),
             "never defined": "export default {};\n",
         }.items():
             st, _ = self.run_on(self.INIT, vite)
             self.assertEqual(st, audit.FAIL, name)
 
+    def test_a_value_without_a_semicolon_passes(self):
+        st, detail = self.run_on(self.INIT, self.VITE.replace("(appVersion);\n", "(appVersion)\n"))
+        self.assertEqual(st, audit.PASS, detail)
+
     def test_a_runtime_value_fails(self):
-        st, _ = self.run_on("Sentry.init({ release: cfg.release || undefined });\n", self.VITE)
-        self.assertEqual(st, audit.FAIL)
+        for init in (
+            "Sentry.init({ release: cfg.release || undefined });\n",
+            "Sentry.init({\n  /*\n  release: __SENTRY_RELEASE__,\n  */\n  release: cfg.r,\n});\n",
+        ):
+            st, _ = self.run_on(init, self.VITE)
+            self.assertEqual(st, audit.FAIL, init)
 
 
 class REF01(unittest.TestCase):

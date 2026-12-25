@@ -2817,6 +2817,53 @@ def _(r):
     return MANUAL, "no parseRate and no literal rate found — verify"
 
 
+def _js_uncommented(text):
+    """JS/TS source without comments. A `/*` counts only where a comment can
+    start, so a glob such as "./.output/**/*.map" survives."""
+    text = re.sub(r"(^|[\s,;({\[])/\*.*?\*/", r"\1", text, flags=re.S | re.M)
+    return re.sub(r"(^|\s)//.*$", r"\1", text, flags=re.M)
+
+
+def _release_constant_is_the_version(r):
+    """Whether the vite config computes __SENTRY_RELEASE__ from the bundle
+    version alone and gives the upload the same variable. An environment
+    override, or a second name, puts events and maps on two releases. What the
+    wrapping function returns is for the repo's own test."""
+    for rel in ("ui/vite.config.ts", "vite.config.ts"):
+        if not (r / rel).is_file():
+            continue
+        code = _js_uncommented((r / rel).read_text())
+        define = r"\s*:\s*JSON\.stringify\(\s*([\w()]+?)\s*\)\s*[,}\n]"
+        release = re.search("__SENTRY_RELEASE__" + define, code)
+        version = re.search("__APP_VERSION__" + define, code)
+        if not release or not version:
+            continue
+        # A second define, behind a spread, can replace the first.
+        if len(re.findall(r"__SENTRY_RELEASE__[\"']?\s*:", code)) != 1:
+            return False
+
+        def value(name):
+            lines = [" ".join(line.split()) for line in code.splitlines() if line.strip()]
+            head = f"const {name} = "
+            for line, after in zip(lines, [*lines[1:], ""]):
+                if line.startswith(head):
+                    # Without the semicolon, a next line opening with an operator
+                    # continues the value, and it may read the environment.
+                    if not line.endswith(";") and not re.match(r"[\w}\])@#\"']|$", after):
+                        return ""
+                    return line.removeprefix(head).removesuffix(";").rstrip()
+            return ""
+
+        rel_var, ver = release.group(1), version.group(1)
+        if ver != "readVersion()" and value(ver) != "readVersion()":
+            return False
+        src = rf"(?:{re.escape(ver)}|readVersion\(\))"
+        computed = re.fullmatch(rf"{src}|\w+\(\s*{src}\s*\)|`[^`$]*\$\{{{src}\}}`", value(rel_var))
+        named = re.search(rf"\brelease\s*:\s*\{{\s*name\s*:\s*{re.escape(rel_var)}\s*[,}}]", code)
+        return bool(computed and named)
+    return False
+
+
 @check("SENTRY-03")
 def _(r):
     f = _sentry_browser(r)
@@ -2825,6 +2872,13 @@ def _(r):
     src = f.read_text()
     if re.search(r"release\s*:\s*(__APP_VERSION__|appVersion)", src):
         return PASS, "release == bundle version string"
+    if re.search(r"^\s*release\s*:\s*__SENTRY_RELEASE__\s*,", _js_uncommented(src), re.M):
+        if _release_constant_is_the_version(r):
+            return PASS, "release derived from the bundle version, the same string the upload tags"
+        return FAIL, (
+            "__SENTRY_RELEASE__ is not derived from the bundle version and passed to the "
+            "source-map upload in the vite config"
+        )
     return FAIL, "Sentry release not tied to the bundle version string"
 
 
@@ -3032,13 +3086,24 @@ def _(r):
                 return PASS, "readyz probe failure logged (slog)"
         return FAIL, "no failure log on the readyz probe path — a 503 with an empty log"
     # Node front: the readyz route / server health module.
-    _rc, files = sh(r, "git ls-files | grep -E 'readyz|server/health'")
+    # Source files only: a workflow or script that probes someone else's
+    # /readyz is not a handler, and a test's log call is not the handler's.
+    files = [
+        f
+        for f in tracked(r, "*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs")
+        if re.search(r"readyz|server/health", f)
+        and not f.startswith((".github/", "scripts/"))
+        and not re.search(r"\.(test|spec)\.[a-z]+$", f)
+    ]
     if not files:
         return NA, "no readyz handler"
-    for rel in files.splitlines():
-        p = r / rel
-        if p.is_file() and re.search(r"console\.(error|warn)", p.read_text()):
-            return PASS, "readyz probe failure logged (console)"
+    for rel in files:
+        # log.*: LOG-03 asks server code to log through its JSON logger. The
+        # message must name readyz, because the same file can log a background
+        # monitor's state while the probe itself stays silent.
+        code = _js_uncommented((r / rel).read_text())
+        if re.search(r"(?<![\w.])(console|log|logger)\.(error|warn)\(\s*[\"'`][^\"'`\n]*readyz", code):
+            return PASS, f"readyz probe failure logged ({rel})"
     return FAIL, "no failure log on the readyz probe path — a 503 with an empty log"
 
 

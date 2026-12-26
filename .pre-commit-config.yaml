@@ -230,7 +230,7 @@ repos:
       # identity into .git/config.
       - id: shell-unit-tests
         name: "Shell library unit tests"
-        entry: bash -c 'unset $(git rev-parse --local-env-vars); for t in scripts/*.test.sh; do echo "-- $t"; bash "$t" || exit 1; done'
+        entry: scripts/run-tests.sh
         language: system
         pass_filenames: false
         # docs/AGENTS-MD.md is the spec check-agents-md.test.sh reads its R5/R6

@@ -132,8 +132,9 @@ hold. The functions' local writes are refused under a server backend
 
 ### Testing
 
-`scripts/*.test.sh`, globbed by both `pre-commit` and CI so a new suite gates
-without a runner edit; the Python scripts' tests run through them too
+`scripts/*.test.sh` and `assets/*/hooks/*.test.sh`, run side by side by
+`scripts/run-tests.sh` for both `pre-commit` and CI. It globs, so a new suite
+gates without a runner edit; the Python scripts' tests run through them too
 (`audit.test.sh` runs `audit_test.py`; `check-docs.test.sh` and
 `pr-text-checks.test.sh` drive the checkers). They assert exit codes, filesystem
 state and a finding's machine tag, never its prose: output text changes for

@@ -14,6 +14,8 @@ set -uo pipefail
 if [ "${1:-}" = --one ]; then
   out=$(mktemp) || exit 1
   start=$SECONDS
+  # Output is held until the end, so this line is all that names a hung suite.
+  echo "start        $2"
   bash "$2" > "$out" 2>&1
   rc=$?
   # One printf per suite, so two that finish together do not interleave.
@@ -49,6 +51,8 @@ done
 unset $(git rev-parse --local-env-vars 2>/dev/null)
 
 jobs=${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+# xargs reads 0 as "no limit", which starts every suite at once.
+case $jobs in '' | *[!0-9]* | 0*) echo "run-tests: TEST_JOBS must be 1 or more, not '$jobs'" >&2; exit 1 ;; esac
 # Past 8 the longest suite sets the time, and a laptop has other work.
 [ "$jobs" -le 8 ] || jobs=8
 
@@ -57,6 +61,6 @@ rc=$?
 if [ "$rc" -eq 0 ]; then
   echo "run-tests: $# suites passed in ${SECONDS}s, $jobs at a time"
 else
-  echo "run-tests: a suite failed; its output is under its FAIL line above" >&2
+  echo "run-tests: a suite failed; see the FAIL line above, or a start line with no result" >&2
   exit 1
 fi

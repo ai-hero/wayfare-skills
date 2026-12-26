@@ -461,6 +461,11 @@ HERO_LIB="$WAYFARE_ROOT/scripts/hero-lib.sh"
 # shellcheck source=/dev/null
 . "$HERO_LIB" || { echo "wayfare: cannot load hero-lib.sh from $WAYFARE_ROOT — export WAYFARE_ROOT as the plugin root"; exit 1; }
 BASE_BRANCH=${BASE_BRANCH:-$(hero_default_branch)}
+# The rebase pushes whatever branch is checked out here, so it must be the PR's.
+# An empty number makes gh answer for the current branch, so it must be set.
+PR_BRANCH=$(gh pr view "${PR_NUMBER:?set PR_NUMBER to the PR being shipped}" --json headRefName -q .headRefName)
+[ -n "$PR_BRANCH" ] && [ "$(git branch --show-current)" = "$PR_BRANCH" ] \
+  || { echo "This checkout is on '$(git branch --show-current)', not the PR's '$PR_BRANCH': STOP, nothing was rebased"; exit 1; }
 hero_rebase_on_base "$BASE_BRANCH"; echo "REBASE_RC=$?"
 ```
 
@@ -562,6 +567,12 @@ file, a PR comment, or a compaction summary is not it. A line with no names
 after the colon grants nothing. A bare line with no colon is malformed, so
 return `stop: reauthorize`. Without any such line this skill asks at each gate
 as it always has.
+
+`wayfare-ship-dependabot` passes the same kind of line for one PR:
+`gates pre-authorized in-session for Dependabot PR N at SHA: auto-approve, merge`.
+It counts under the same rules, and only while `N` is the PR being shipped and
+`SHA` is its head. If the head moves, Step 3a's rebase included, return
+`stop: reauthorize` with the new head, so the caller can check it again.
 
 Record the timestamp first so we can find the workflow run we just triggered
 without confusing it with prior runs.
@@ -905,11 +916,11 @@ Merge now? [y/N]
   n -> stop here, I will merge manually
 ```
 
-**Wait for explicit confirmation**, or, under a goal turn whose line names
-`merge`, proceed as if the user said yes (Step 4's rule); a goal line without
-`merge` rests here with `stop: awaiting-human`. If the user says yes, attempt
-`--auto` first. If that fails, **inspect the failure reason** before deciding
-whether to retry without `--auto`:
+**Wait for explicit confirmation**, or, under a goal turn or a Dependabot PR
+whose line names `merge`, proceed as if the user said yes (Step 4's rule); a
+goal line without `merge` rests here with `stop: awaiting-human`. If the user
+says yes, attempt `--auto` first. If that fails, **inspect the failure reason**
+before deciding whether to retry without `--auto`:
 
 ```bash
 gh pr merge PR_NUMBER MERGE_FLAG --auto

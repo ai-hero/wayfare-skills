@@ -130,14 +130,16 @@ Render the line at every step, per `PIPELINES.md`:
 [3/5] (✓) current → (✓) test → (▶) review → ( ) ship → ( ) close-out
 ```
 
-**Never commit on the bot's branch.** Two mechanisms depend on every commit
+**Never commit on the bot's branch in this procedure.** A PR that needs a fix is
+`wayfare:wayfare-ship-dependabot`'s, which pushes the fix to that branch and
+accepts what follows from it. Here, two mechanisms depend on every commit
 staying bot-authored: `auto-approve.yaml` routes a bot PR through its scripted
 lane (CI, threads, prior review, no model) only while every commit is the bot's,
 and Dependabot stops maintaining a PR the moment someone else pushes to it. A
 rebase by hand keeps the author but still trips the second; a fix pushed "to
 help it along" trips both. The branch is only ever checked out, tested, and
 reviewed; nothing here writes to it. Something that needs a change is a finding
-for the review and the user's call.
+for the review and goes to that skill.
 
 **One PR per item, as the bot wrote it.** An item is refused when it is not
 `ready` or further (`Next step: wayfare-sync-plan`), or when its `pr:` is not an

@@ -489,6 +489,7 @@ map; there is no skill whose job is to hold it.
 | `wayfare:wayfare-sync-plan` | One round of convergence (`config → inbox → architecture → harden → comments → compliance → local → deps → unshipped → design → reconcile → plan → goals`), writing every `.plans/` item and proposing goals bottom-up over what was planned. Writes only what you confirm |
 | `wayfare:wayfare-start-goal` | Pick the next runnable goal, read its `## Permissions` aloud (mark-ready, respond, auto-approve, merge, deploy, absorb) for your in-session authorization, and run its first turn |
 | `wayfare:wayfare-advance-item` | Advance one item as far as its gates allow: a ready task, a Dependabot PR to merged, or one goal turn. Never plans |
+| `wayfare:wayfare-ship-dependabot` | Take Dependabot PRs as they are and move each to merged fast: check the release, fix it on its own branch, review, ship. No plan item |
 | `wayfare:wayfare-drop-item` | Abandon work on an unmerged branch and write `status: dropped`, so the roadmap stops claiming it |
 | `wayfare:wayfare-recalibrate-config` | Report and tune every field the stages read, then stop |
 | `wayfare:wayfare-audit-compliance` | Audit this repo, or the whole fleet from its root, against the compliance register, and draft the backports |

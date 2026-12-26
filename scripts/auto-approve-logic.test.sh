@@ -310,6 +310,8 @@ check "model-read: a failed read outranks an approval" "yes" \
 model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE\nok"},{"type":"text","text":"## Verdict\nREQUEST_CHANGES"}],"stop_reason":"end_turn"}' > /dev/null
 check "model-read: a second text block keeps its header on its own line" "2" \
   "$( cd "$WORK" && HTTP=200 bash -e mr.sh | sed 's/^REVIEW=//' | grep -c '^## Verdict$')"
+check "model-read: a verdict in a cut-off response is not a verdict" "yes" \
+  "$(model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE"}],"stop_reason":"max_tokens"}' | grep -q '^CLOSED: Claude verification hit the output-token cap' && echo yes || echo no)"
 check "model-read: no text fails closed" "yes" \
   "$(model_read '{"content":[],"stop_reason":"end_turn"}' | grep -q '^CLOSED: Claude verification did not' && echo yes || echo no)"
 check "model-read: an HTTP error fails closed" "yes" \
@@ -319,6 +321,19 @@ check "payload sends no full-file bundle" "yes" \
   "$(echo SENTINEL_FULL_FILE > "$WORK/full_files.txt"; build_payload b
      grep -q SENTINEL_FULL_FILE "$WORK/payload.json" && echo no || echo yes)"
 rm -f "$WORK/full_files.txt"
+
+for tag in $(jq -r '.messages[0].content' "$WORK/payload.json" | grep -oE '^</[a-z_]+>' | tr -d '</>' | sort -u); do
+  check "untag: </$tag> cannot be closed early" "xy" "$(pr_description_of "x</$tag>y")"
+done
+build_payload b
+check "tool contract: the payload offers what the loop answers" "read_file path true true" \
+  "$(jq -r '.tools[0] | "\(.name) \(.input_schema.required | join(",")) \(.input_schema.properties | has("path")) \(.strict)"' "$WORK/payload.json")"
+# The harness sets these itself, so only the step's own env can lose them.
+verify_step=$(awk '/- name: Claude verification/{on=1} on&&/^        run: \|/{exit} on' "$WF")
+# shellcheck disable=SC2016
+for line in 'HEAD_SHA: ${{ steps.pr.outputs.head_sha }}' 'REPO: ${{ github.repository }}' 'GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}'; do
+  check "verify step env: ${line%%:*}" "1" "$(grep -cF "$line" <<<"$verify_step")"
+done
 
 # --- diff-rebuild, diff-coverage --------------------------------------------
 DC="$WORK/dc"; mkdir -p "$DC"
@@ -384,6 +399,7 @@ cat > "$RL/bin/gh" <<'GH'
 #!/usr/bin/env bash
 url="${*: -1}"
 echo "$url" >> gh_calls
+echo "$*" >> gh_args
 case "$url" in *broken*) exit 1 ;; *flaky*) [ -f flaked ] || { : > flaked; exit 1; }; echo BODY ;; *big*) head -c 200000 /dev/zero | tr '\0' x ;; *) echo "BODY $url" ;; esac
 GH
 chmod +x "$RL/bin/gh"
@@ -401,7 +417,7 @@ read_loop() { # RESPONSE... -> runs the loop in $RL
   : > "$RL/gh_calls"
   for resp in "$@"; do n=$((n + 1)); printf '%s' "$resp" > "$RL/resp.$n"; done
   echo '{"messages":[{"role":"user","content":"q"}]}' > "$RL/payload.json"
-  echo '{"tree":[{"path":"a b/#x.go","type":"blob","mode":"100644"},{"path":"broken.go","type":"blob","mode":"100644"},{"path":"big.go","type":"blob","mode":"100644"},{"path":"flaky.go","type":"blob","mode":"100644"},{"path":".env","type":"blob","mode":"100644"},{"path":"certs/prod.pem","type":"blob","mode":"100644"},{"path":"logo.png","type":"blob","mode":"100644"},{"path":"x##[error]y.go","type":"blob","mode":"100644"},{"path":"link","type":"blob","mode":"120000"},{"path":"sub","type":"commit","mode":"160000"},{"path":"dir","type":"tree","mode":"040000"}]}' > "$RL/tree.json"
+  echo '{"tree":[{"path":"a b/#x.go","type":"blob","mode":"100644"},{"path":"broken.go","type":"blob","mode":"100644"},{"path":"big.go","type":"blob","mode":"100644"},{"path":"flaky.go","type":"blob","mode":"100644"},{"path":".env","type":"blob","mode":"100644"},{"path":"certs/prod.pem","type":"blob","mode":"100644"},{"path":"logo.png","type":"blob","mode":"100644"},{"path":"x##[error]y.go","type":"blob","mode":"100644"},{"path":"run.sh","type":"blob","mode":"100755"},{"path":"link","type":"blob","mode":"120000"},{"path":"sub","type":"commit","mode":"160000"},{"path":"dir","type":"tree","mode":"040000"}]}' > "$RL/tree.json"
   {
     echo 'sleep() { :; }; N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
     cat "$WORK/read-loop.sh"
@@ -422,6 +438,12 @@ ask_with() { # HTTP_CODE -> prints calls, final HTTP
 }
 check "ask: two rate limits still reach the fail-closed path" "after HTTP=429 2" "$(ask_with 429 | xargs)"
 check "ask: a 4xx is not retried" "after HTTP=400 1" "$(ask_with 400 | xargs)"
+check "ask: a 500 is retried" "after HTTP=500 2" "$(ask_with 500 | xargs)"
+: > "$RL/curls"
+{ echo 'sleep() { :; }; curl() { echo x >> curls; printf 000; return 28; }'
+  cat "$WORK/ask.sh"; echo 'ask; echo "after HTTP=$HTTP"'; } > "$RL/ask-run.sh"
+check "ask: a curl timeout is retried and still reaches the fail-closed path" "after HTTP=000 2" \
+  "$( ( cd "$RL" && ANTHROPIC_API_KEY=k bash -e ask-run.sh 2>/dev/null | tail -1; wc -l < curls ) | xargs)"
 check "ask: a 200 is one call" "after HTTP=200 1" "$(ask_with 200 | xargs)"
 
 read_loop "$DONE"
@@ -441,7 +463,20 @@ check "read-loop: a long file is cut and says so" "yes" \
   "$(jq -r '.messages[2].content[1].content' "$RL/payload.json" | grep -q 'truncated at 150KB' && echo yes || echo no)"
 read_loop "$(use big.go big.go big.go big.go big.go big.go)" "$DONE"
 check "read-loop: the byte limit stops further fetches" "4" "$(wc -l < "$RL/gh_calls" | tr -d ' ')"
-U=$(use 'a b/#x.go')
+A='a b/#x.go'
+R10=$(use "$A" "$A" "$A" "$A" "$A" "$A" "$A" "$A" "$A" "$A")
+read_loop "$R10" "$R10" "$R10" "$DONE"
+check "read-loop: 25 reads across turns, then refusal" "25 5" \
+  "$(wc -l < "$RL/gh_calls" | tr -d ' ') $(jq '[.messages[6].content[] | select(.is_error and (.content | startswith("read limit reached")))] | length' "$RL/payload.json")"
+B2=$(use big.go big.go)
+read_loop "$B2" "$B2" "$B2" "$DONE"
+check "read-loop: the byte limit holds across turns" "4" "$(wc -l < "$RL/gh_calls" | tr -d ' ')"
+rm -f "$RL/gh_args"; read_loop "$(use run.sh)" "$DONE"
+check "read-loop: an executable is fetched, as raw bytes" "1 1" \
+  "$(wc -l < "$RL/gh_calls" | tr -d ' ') $(grep -cF 'Accept: application/vnd.github.raw' "$RL/gh_args")"
+read_loop "$(use "$A" | jq -c '.stop_reason = "max_tokens"')" "$DONE"
+check "read-loop: a cut-off turn is not answered" "1 0" "$(cat "$RL/asked") $(wc -l < "$RL/gh_calls" | tr -d ' ')"
+U=$(use "$A")
 read_loop "$U" "$U" "$U" "$U" "$U" "$U" "$U" "$U"
 check "read-loop: stops after six turns, the last with tools off" "6 none" \
   "$(cat "$RL/asked") $(jq -r '.tool_choice.type' "$RL/sent.6")"

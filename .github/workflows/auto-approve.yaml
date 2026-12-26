@@ -1401,6 +1401,8 @@ jobs:
           # PR author controls, so it is fetched only when it is exactly a
           # regular file in this head's tree: a symlink or submodule resolves
           # elsewhere, and any other path would let that text aim GH_TOKEN.
+          # An empty ref reads the default branch, not the PR.
+          : "${HEAD_SHA:?HEAD_SHA is unset}" "${REPO:?REPO is unset}"
           . ./classify_fn.sh
           READS=0
           READ_BYTES=0

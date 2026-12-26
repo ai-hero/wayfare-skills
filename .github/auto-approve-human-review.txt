@@ -32,6 +32,7 @@ scripts/audit.py
 # would otherwise satisfy the CI gate with its own edit.
 .github/workflows/*
 Justfile
+scripts/run-tests.sh
 
 # Manifests decide what installs and can register hooks or MCP servers
 # anywhere in the tree: Claude Code's, then other agents'.

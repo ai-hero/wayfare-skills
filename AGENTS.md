@@ -168,8 +168,9 @@ is the fleet's.
   `.plans/` store and exits 0 silently on any failure. Keep both: a hook that
   errors or blocks here traps sessions that have nothing to do with wayfare.
 
-- **Tests are `scripts/*.test.sh` and both runners glob.** Add a suite and it
-  gates automatically, with no runner edit needed.
+- **Tests are `scripts/*.test.sh` and `assets/*/hooks/*.test.sh`, and
+  `scripts/run-tests.sh` globs both.** Add a suite and it gates automatically.
+  Suites run side by side, so keep state in the suite's own `mktemp -d`.
 
 - **Agents are created once and versioned, not per run**; see
   `docs/PIPELINES.md`.

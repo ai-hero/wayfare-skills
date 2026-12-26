@@ -224,13 +224,9 @@ repos:
       # Glob, don't enumerate. Naming each suite meant a newly added
       # scripts/*.test.sh ran nowhere — it matched neither the entry nor the
       # trigger below — so the suite silently guaranteed nothing.
-      # Unset what git exports to a hook first. From a linked worktree that
-      # includes GIT_DIR, and a suite's fixture `git init` or `git config` then
-      # lands in the real repo: it set core.bare=true here and wrote a `t`
-      # identity into .git/config.
       - id: shell-unit-tests
         name: "Shell library unit tests"
-        entry: bash -c 'unset $(git rev-parse --local-env-vars); for t in scripts/*.test.sh; do echo "-- $t"; bash "$t" || exit 1; done'
+        entry: scripts/run-tests.sh
         language: system
         pass_filenames: false
         # docs/AGENTS-MD.md is the spec check-agents-md.test.sh reads its R5/R6
@@ -240,7 +236,7 @@ repos:
         # re-runs the suites.
         # AGENTS.md and assets/fleet/ are the two sides of the VNDR-02 test on
         # this repo's own Fleet section; drift on either side must re-run it.
-        files: ^(scripts/.*\.(sh|py)|publishing/.*\.py|analysis/.*\.py|assets/compliance/.*\.yaml|assets/fleet/.*|docs/AGENTS-MD\.md|AGENTS\.md)$
+        files: ^(scripts/.*\.(sh|py)|publishing/.*\.py|analysis/.*\.py|assets/compliance/.*\.yaml|assets/fleet/.*|assets/[^/]+/hooks/.*|docs/AGENTS-MD\.md|AGENTS\.md)$
 
       - id: agents-md
         name: "AGENTS.md meets docs/AGENTS-MD.md"

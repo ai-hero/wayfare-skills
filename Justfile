@@ -51,12 +51,7 @@ typecheck:
 
 # Shell unit suites.
 test:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for t in scripts/*.test.sh assets/*/hooks/*.test.sh; do
-      echo "-- $t"
-      bash "$t"
-    done
+    @bash scripts/run-tests.sh
 
 # Plugin structure: skill frontmatter, cross-references, naming.
 validate:

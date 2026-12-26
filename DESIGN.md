@@ -498,3 +498,16 @@ skill posts. What still needs judgment runs on demand, not on every commit.
   register's `origin/main`). The worked example here is fictional because this
   repo is public; real strategy lives only in a customer's private fleet repo.
   Pins are names, so moving a file between homes rewrites none.
+
+### 2026-12-26: Auto-approve sends the diff, and the model reads files on request
+
+- Context: the full text of every changed file was most of the verifier's input,
+  and one large PR came close to the org's tokens-per-minute limit.
+- Decision: the verifier gets the diff, the file listing and a `read_file` tool
+  limited to regular files in the PR head's tree. Chosen over sending every
+  changed file.
+- Consequences: the diff has to be complete, so a change the diff cannot show
+  (over the size cap, or a source file GitHub returns no text diff for) goes to
+  a person. The model can approve a file it saw only as a diff. File text is
+  untrusted input, like the diff, and paths that typically hold credentials are
+  withheld.

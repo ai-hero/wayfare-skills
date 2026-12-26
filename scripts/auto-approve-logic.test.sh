@@ -51,7 +51,7 @@ run_block() { # NAME [env assignments...] -> runs in $WORK under bash -e
   ( cd "$WORK" && env "$@" bash -e "$WORK/$name.sh" )
 }
 
-for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review tree-guard contents-fetch threads-paginate untag ask read-loop model-read model-write; do
+for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list diff-rebuild diff-coverage gap-gate fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review tree-guard contents-fetch threads-paginate untag ask read-loop model-read model-write; do
   extract "$name" > "$WORK/$name.sh"
   check "extract: $name non-empty" "yes" "$([[ -s "$WORK/$name.sh" ]] && echo yes || echo no)"
   check "extract: $name parses" "0" "$(bash -n "$WORK/$name.sh" 2>/dev/null; echo $?)"
@@ -249,9 +249,10 @@ check "claims: body without backticks -> no claims" "0" "$(wc -l < "$WORK/claims
 # rawfiles stand in for the real fetch outputs so the untag def and the
 # system/messages split are under test, not the fetch that feeds them.
 build_payload() { # PR_BODY -> writes $WORK/payload.json
-  : > "$WORK/full_files.txt"; : > "$WORK/repo_tree.txt"; : > "$WORK/pr_truncated.diff"
-  ( cd "$WORK" && CLAUDE_MODEL=m PR_TITLE=t PR_BODY="$1" CHANGED_FILES=c CI_STATUS=ci \
-      OMITTED_FILES='' UNVERIFIED_CLAIMS='' GO_PKGS_WITHOUT_TESTS='' \
+  : > "$WORK/repo_tree.txt"; : > "$WORK/pr_filtered.diff"
+  echo c > "$WORK/changed_files.txt"; echo '(none)' > "$WORK/omitted_list.txt"
+  ( cd "$WORK" && CLAUDE_MODEL=m PR_TITLE=t PR_BODY="$1" CI_STATUS=ci \
+      UNVERIFIED_CLAIMS='' GO_PKGS_WITHOUT_TESTS='' \
       bash -e "$WORK/untag.sh" ) >/dev/null 2>&1
 }
 content_of() { build_payload "$1"; jq -r '.messages[0].content' "$WORK/payload.json"; }
@@ -290,9 +291,25 @@ check "model-read: text alone" "REVIEW=ok" \
 check "model-read: a refusal fails closed, partial text or not" "yes" \
   "$(model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE"}],"stop_reason":"refusal","stop_details":{"category":"cyber"}}' | grep -q '^CLOSED: Claude declined to verify this PR (cyber)' && echo yes || echo no)"
 check "model-read: a turn that still wants to read is not a verdict" "yes" \
-  "$(model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE"},{"type":"tool_use","id":"t","name":"read_file","input":{}}],"stop_reason":"tool_use"}' | grep -q '^CLOSED: Claude verification was still reading' && echo yes || echo no)"
+  "$(model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE"},{"type":"tool_use","id":"t","name":"read_file","input":{}}],"stop_reason":"tool_use"}' | grep -q '^CLOSED: Claude verification ran out of turns' && echo yes || echo no)"
 check "model-read: thinking that used the whole cap says so" "yes" \
   "$(model_read '{"content":[{"type":"thinking","thinking":"","signature":"s"}],"stop_reason":"max_tokens"}' | grep -q 'output-token cap' && echo yes || echo no)"
+for sr in model_context_window_exceeded pause_turn schema_enforcement_failed; do
+  body=$(jq -cn --arg sr "$sr" '{content: [{type: "text", text: "## Verdict"}], stop_reason: $sr}')
+  check "model-read: stop reason $sr carries no verdict" "yes" \
+    "$(model_read "$body" | grep -q '^CLOSED: Claude verification stopped early' && echo yes || echo no)"
+done
+check "model-read: a missing stop reason carries no verdict" "yes" \
+  "$(model_read '{"content":[{"type":"text","text":"x"}]}' | grep -q '^CLOSED: Claude verification stopped early' && echo yes || echo no)"
+check "model-read: a body that is not JSON fails closed" "yes" \
+  "$(model_read '<html>' | grep -q '^CLOSED: Claude verification returned an empty or non-JSON' && echo yes || echo no)"
+check "model-read: an empty body fails closed" "yes" \
+  "$(model_read '' | grep -q '^CLOSED: Claude verification returned an empty or non-JSON' && echo yes || echo no)"
+check "model-read: a failed read outranks an approval" "yes" \
+  "$(READ_FAILED='a.go' model_read '{"content":[{"type":"text","text":"APPROVE"}],"stop_reason":"end_turn"}' | grep -q '^CLOSED: Claude asked for a file' && echo yes || echo no)"
+model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE\nok"},{"type":"text","text":"## Verdict\nREQUEST_CHANGES"}],"stop_reason":"end_turn"}' > /dev/null
+check "model-read: a second text block keeps its header on its own line" "2" \
+  "$( cd "$WORK" && HTTP=200 bash -e mr.sh | sed 's/^REVIEW=//' | grep -c '^## Verdict$')"
 check "model-read: no text fails closed" "yes" \
   "$(model_read '{"content":[],"stop_reason":"end_turn"}' | grep -q '^CLOSED: Claude verification did not' && echo yes || echo no)"
 check "model-read: an HTTP error fails closed" "yes" \
@@ -303,6 +320,61 @@ check "payload sends no full-file bundle" "yes" \
      grep -q SENTINEL_FULL_FILE "$WORK/payload.json" && echo no || echo yes)"
 rm -f "$WORK/full_files.txt"
 
+# --- diff-rebuild, diff-coverage --------------------------------------------
+DC="$WORK/dc"; mkdir -p "$DC"
+gaps() { # DIFF_OK [DIFF_CAP] -> names in diff_gap.txt; reads files.jsonl, pr_filtered.diff
+  ( cd "$DC" && DIFF_OK="$1" DIFF_CAP="${2:-800000}" bash -e "$WORK/diff-coverage.sh" ) || echo "rc=$?"
+  sed -E 's/^- `([^`]*)`.*/\1/' "$DC/diff_gap.txt" | paste -sd, -
+}
+fj() { # NAME STATUS CHANGES [PATCH]
+  jq -cn --arg f "$1" --arg s "$2" --argjson c "$3" --arg p "${4:-}" \
+    '{filename: $f, status: $s, changes: $c, additions: $c, deletions: 0, patch: (if $p == "" then null else $p end)}'
+}
+# Real git output, so quoting, renames and binary notes are git's own.
+G="$DC/g"; mkdir -p "$G"
+g() { git -C "$G" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
+g init -q
+for f in shown.go evil.js huge.go old.go gone.dat 'café.md' run.sh go.sum; do echo "$f" > "$G/$f"; done
+g add -A; g commit -qm base
+echo x >> "$G/shown.go"; printf 'a\0b\n' > "$G/evil.js"; printf 'a\0c\n' > "$G/huge.go"; echo y >> "$G/go.sum"
+g mv old.go moved.go; g mv 'café.md' 'docs é.md'; g rm -q gone.dat; chmod +x "$G/run.sh"
+: > "$G/empty.txt"; : > "$G/vidé.txt"; mkdir -p "$G/x b"; echo decoy > "$G/x b/evil.js"
+g add -A; g commit -qm head
+tree_json() { g ls-tree -r -z "$1" | jq -Rs '{tree: [split("\u0000")[] | select(. != "") | capture("^(?<mode>[0-9]+) (?<type>[a-z]+) (?<sha>[0-9a-f]+)\t(?<path>.*)$"; "m")]}'; }
+tree_json HEAD > "$DC/tree.json"; tree_json HEAD~1 > "$DC/base_tree.json"
+g diff -M HEAD~1 HEAD > "$DC/pr_filtered.diff"
+echo go.sum > "$DC/omitted_paths.txt"
+{ fj shown.go modified 1 '@@ -1 +1 @@'; fj evil.js modified 0; fj huge.go modified 90000; fj empty.txt added 0; fj 'vidé.txt' added 0
+  fj moved.go renamed 0 | jq -c '.previous_filename = "old.go"'; fj 'docs é.md' renamed 0 | jq -c '.previous_filename = "café.md"'
+  fj run.sh modified 0; fj gone.dat removed 0; fj go.sum modified 9; fj 'x b/evil.js' added 1 '@@ -0,0 +1 @@'; } > "$DC/files.jsonl"
+check "diff-coverage: only what the diff hides is a gap, decoy or not" "evil.js,huge.go" "$(gaps true)"
+echo 406 > "$DC/diff_err.log"
+( cd "$DC" && DIFF_OK=false bash -e "$WORK/diff-rebuild.sh" ) > /dev/null
+cp "$DC/pr_filtered.diff" "$DC/unified.diff"; cp "$DC/pr.diff" "$DC/pr_filtered.diff"
+check "diff-coverage: a rebuilt diff has the same gaps" "evil.js,huge.go" "$(gaps false)"
+check "diff-rebuild: a chmod is shown" "mode: 100644 -> 100755" "$(grep -A2 'b/run.sh$' "$DC/pr.diff" | tail -1)"
+cp "$DC/unified.diff" "$DC/pr_filtered.diff"
+fj large-shown.go modified 9 > "$DC/files.jsonl"
+printf 'diff --git a/large-shown.go b/large-shown.go\n@@ -1 +1 @@\n+x\n' > "$DC/pr_filtered.diff"
+check "diff-coverage: a hunk stands in for a patch the API left out" "" "$(gaps true)"
+fj shown.go modified 1 '@@ -1 +1 @@' > "$DC/files.jsonl"
+check "diff-coverage: a complete diff has no gap" "" "$(gaps true)"
+check "diff-coverage: a diff over the cap is a gap" "yes" "$(gaps true 10 | grep -q 'the diff is' && echo yes || echo no)"
+check "diff-coverage: at the cap is not" "" "$(gaps true "$(wc -c < "$DC/pr_filtered.diff" | tr -d ' ')")"
+{ jq -cn '{filename: "new.go", previous_filename: "old.go", status: "renamed", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n+x"}'; } > "$DC/files.jsonl"
+: > "$DC/pr.diff"; echo '{"tree":[{"path":"new.go","mode":"100644"}]}' > "$DC/tree.json"; echo '{"tree":[{"path":"old.go","mode":"100644"}]}' > "$DC/base_tree.json"
+( cd "$DC" && DIFF_OK=false bash -e "$WORK/diff-rebuild.sh" ) > /dev/null
+check "diff-rebuild: the files API stands in for a refused diff" \
+  "diff --git a/old.go b/new.go|status: renamed, +1/-0|@@ -1 +1 @@|+x" "$(paste -sd'|' - < "$DC/pr.diff")"
+echo real > "$DC/pr.diff"; ( cd "$DC" && DIFF_OK=true bash -e "$WORK/diff-rebuild.sh" )
+check "diff-rebuild: leaves a good diff alone" "real" "$(cat "$DC/pr.diff")"
+gate() { # runs the verify step's gap check in $DC
+  ( cd "$DC" && { echo 'fail_closed() { echo CLOSED; }'; cat "$WORK/gap-gate.sh"; echo 'echo MODEL'; } | bash -e | paste -sd, - )
+}
+: > "$DC/diff_gap.txt"; check "gap-gate: no gap goes on to the model" "MODEL" "$(gate)"
+echo '- x' > "$DC/diff_gap.txt"; check "gap-gate: a gap is refused and never reaches the model" "CLOSED" "$(gate)"
+rm "$DC/diff_gap.txt"; check "gap-gate: a gap check that never ran is refused" "CLOSED" "$(gate)"
+
 # --- read-loop --------------------------------------------------------------
 # `ask` is stubbed: call N answers with resp.N, or the last one there is. `gh`
 # prints the URL it was given, so a test sees exactly what was fetched.
@@ -312,7 +384,7 @@ cat > "$RL/bin/gh" <<'GH'
 #!/usr/bin/env bash
 url="${*: -1}"
 echo "$url" >> gh_calls
-case "$url" in *broken*) exit 1 ;; *big*) head -c 200000 /dev/zero | tr '\0' x ;; *) echo "BODY $url" ;; esac
+case "$url" in *broken*) exit 1 ;; *flaky*) [ -f flaked ] || { : > flaked; exit 1; }; echo BODY ;; *big*) head -c 200000 /dev/zero | tr '\0' x ;; *) echo "BODY $url" ;; esac
 GH
 chmod +x "$RL/bin/gh"
 use() { # PATH... -> a response calling read_file on each
@@ -322,16 +394,20 @@ use() { # PATH... -> a response calling read_file on each
 DONE='{"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}'
 read_loop() { # RESPONSE... -> runs the loop in $RL
   local n=0 resp
-  ( cd "$RL" && rm -f resp.* gh_calls asked )
+  ( cd "$RL" && rm -f resp.* gh_calls asked flaked )
+  # The workflow's own line writes it, so dropping that line fails here.
+  rm -f "$RL/classify_fn.sh"
+  ( cd "$RL" && { cat "$WORK/classify.sh"; grep -F 'declare -f classify >' "$WF"; } | bash -e )
   : > "$RL/gh_calls"
   for resp in "$@"; do n=$((n + 1)); printf '%s' "$resp" > "$RL/resp.$n"; done
   echo '{"messages":[{"role":"user","content":"q"}]}' > "$RL/payload.json"
-  echo '{"tree":[{"path":"a b/#x.go","type":"blob","mode":"100644"},{"path":"broken.go","type":"blob","mode":"100644"},{"path":"big.go","type":"blob","mode":"100644"},{"path":"link","type":"blob","mode":"120000"},{"path":"sub","type":"commit","mode":"160000"},{"path":"dir","type":"tree","mode":"040000"}]}' > "$RL/tree.json"
+  echo '{"tree":[{"path":"a b/#x.go","type":"blob","mode":"100644"},{"path":"broken.go","type":"blob","mode":"100644"},{"path":"big.go","type":"blob","mode":"100644"},{"path":"flaky.go","type":"blob","mode":"100644"},{"path":".env","type":"blob","mode":"100644"},{"path":"certs/prod.pem","type":"blob","mode":"100644"},{"path":"logo.png","type":"blob","mode":"100644"},{"path":"x##[error]y.go","type":"blob","mode":"100644"},{"path":"link","type":"blob","mode":"120000"},{"path":"sub","type":"commit","mode":"160000"},{"path":"dir","type":"tree","mode":"040000"}]}' > "$RL/tree.json"
   {
-    echo 'N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
+    echo 'sleep() { :; }; N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
     cat "$WORK/read-loop.sh"
+    echo 'echo "failed=$READ_FAILED"'
   } > "$RL/run.sh"
-  ( cd "$RL" && PATH="$RL/bin:$PATH" REPO=o/r HEAD_SHA=abc FAKE_HTTP="${FAKE_HTTP:-200}" bash -e run.sh ) > "$RL/log" 2>&1
+  ( cd "$RL" && PATH="$RL/bin:$PATH" REPO=o/r HEAD_SHA=abc FAKE_HTTP="${FAKE_HTTP:-200}" READ_DEADLINE="${READ_DEADLINE:-600}" bash -e run.sh ) > "$RL/log" 2>&1
   echo "rc=$?" >> "$RL/log"
 }
 result() { jq -r --argjson i "$1" '.messages[2].content[$i] | "\(.is_error // false) \(.content[0:60])"' "$RL/payload.json"; }
@@ -370,6 +446,31 @@ read_loop "$U" "$U" "$U" "$U" "$U" "$U" "$U" "$U"
 check "read-loop: stops after six turns, the last with tools off" "6 none" \
   "$(cat "$RL/asked") $(jq -r '.tool_choice.type' "$RL/sent.6")"
 check "read-loop: tools stay on before the last turn" "null" "$(jq -r '.tool_choice' "$RL/sent.5")"
+check "read-loop: the last turn still carries every earlier one" "11" "$(jq '.messages | length' "$RL/sent.6")"
+read_loop "$(use broken.go)" "$DONE"
+check "read-loop: a file that cannot be fetched is retried once, then ends the run" "2 1 failed=broken.go" \
+  "$(wc -l < "$RL/gh_calls" | tr -d ' ') $(cat "$RL/asked") $(grep '^failed=' "$RL/log")"
+read_loop "$(use flaky.go)" "$DONE"
+check "read-loop: one failed fetch is not fatal" "2 failed=" "$(cat "$RL/asked") $(grep '^failed=' "$RL/log")"
+read_loop "$(use .env certs/prod.pem logo.png)" "$DONE"
+check "read-loop: credential and binary paths are withheld, never fetched" "0 3 failed=" \
+  "$(wc -l < "$RL/gh_calls" | tr -d ' ') $(jq '[.messages[2].content[] | select(.is_error and (.content | startswith("withheld")))] | length' "$RL/payload.json") $(grep '^failed=' "$RL/log")"
+read_loop "$(use 'x##[error]y.go')" "$DONE"
+check "read-loop: a path cannot print a runner command" "0" "$(grep -c '##\[' "$RL/log")"
+check "read-loop: that path is still fetched by its real name" "/repos/o/r/contents/x%23%23%5Berror%5Dy.go?ref=abc" "$(cat "$RL/gh_calls")"
+printf '#!/bin/sh\nexit 127\n' > "$RL/bin/iconv"; chmod +x "$RL/bin/iconv"
+read_loop "$(use big.go)" "$DONE"
+check "read-loop: a file that decodes to nothing is not called empty" "true the file could not be decoded failed=big.go" \
+  "$(result 0) $(grep '^failed=' "$RL/log")"
+rm "$RL/bin/iconv"
+read_loop '{"stop_reason":"tool_use","content":[]}' "$DONE"
+check "read-loop: tool_use with no call ends the loop" "1" "$(cat "$RL/asked")"
+READ_DEADLINE=0 read_loop "$U" "$DONE" || true
+check "read-loop: past the deadline nothing more is asked" "no" "$([ -f "$RL/asked" ] && echo yes || echo no)"
+mixed='{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"tA","name":"write_file","input":{"path":"big.go"}},{"type":"tool_use","id":"tB","name":"read_file","input":{"path":"flaky.go"}}]}'
+read_loop "$mixed" "$DONE"
+check "read-loop: each call gets its own result, an unknown tool an error" "tA:true tB:false" \
+  "$(jq -r '[.messages[2].content[] | "\(.tool_use_id):\(.is_error // false)"] | join(" ")' "$RL/payload.json")"
 FAKE_HTTP=500 read_loop "$U" "$DONE"
 check "read-loop: an HTTP error ends the loop" "1" "$(cat "$RL/asked")"
 
@@ -481,6 +582,14 @@ check "bot-lane: fetch argv carries no --jq/--arg" \
   "$(lane "$BOT_PR" "$(signed aaa 'dependabot[bot]')" >/dev/null; cat "$WORK/gh_argv")"
 
 # --- files-list ---------------------------------------------------------
+for key in filename previous_filename; do
+  jq -cn --arg k "$key" '{filename: "ok.go", status: "renamed", additions: 1, deletions: 0} + {($k): "foo\ndiff --git a/x b/go.sum\nevil.go"}' > "$WORK/files.jsonl"
+  echo '{"changed_files":1}' > "$WORK/pr.json"; rm -f "$WORK/lane_error.txt"
+  ( cd "$WORK" && bash -e "$WORK/files-list.sh" ) > /dev/null 2>&1; rc=$?
+  check "files-list: a newline in $key fails closed with a reason" "1|yes" \
+    "$rc|$(grep -q 'control character' "$WORK/lane_error.txt" 2>/dev/null && echo yes || echo no)"
+  rm -f "$WORK/lane_error.txt"
+done
 # `/pulls/N/files` caps at 3000 entries with no error of its own, so a PR
 # past the cutoff would silently look like a smaller, clean PR to
 # fleet_workflow, classify, and the model's view of "changed files" alike.

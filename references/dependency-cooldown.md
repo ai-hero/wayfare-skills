@@ -33,6 +33,10 @@ The new version need not be the first patched one. Dependabot may pick a later
 release, and that must not stall the PR. The test is per package, not per PR: a
 PR Dependabot labels a version update can still close an alert.
 
+`scripts/bump_check.py --repo DIR PR ...` applies this file to Dependabot PRs
+and prints each hold line, except the npm signature check, which needs an
+install. A change to a rule here changes that script too.
+
 ## Why
 
 Until 2026-12-05 a version update waited 7 days. That bought time for a poisoned
@@ -230,6 +234,10 @@ cannot be read and holds, and a different signer fails the signal. Actions and
 pre-commit hooks with no release follow the same rule. The old commit is the SHA
 the diff removes, never the old tag resolved now: anyone with write access can
 move a tag onto a commit that qualifies.
+
+The commit an Actions or pre-commit pin moves to must be the one its tag names
+(`gh api repos/OWNER/REPO/commits/refs%2Ftags%2FTAG --jq .sha`). Any other
+commit holds: the release was judged by its tag, and says nothing about it.
 
 Judge a Go module by its `.Origin.URL`, never its module path, and first compare
 it with the old version's: a changed or missing origin holds. Whoever controls a

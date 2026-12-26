@@ -51,7 +51,7 @@ run_block() { # NAME [env assignments...] -> runs in $WORK under bash -e
   ( cd "$WORK" && env "$@" bash -e "$WORK/$name.sh" )
 }
 
-for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review tree-guard contents-fetch threads-paginate untag model-read model-write; do
+for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review tree-guard contents-fetch threads-paginate untag ask read-loop model-read model-write; do
   extract "$name" > "$WORK/$name.sh"
   check "extract: $name non-empty" "yes" "$([[ -s "$WORK/$name.sh" ]] && echo yes || echo no)"
   check "extract: $name parses" "0" "$(bash -n "$WORK/$name.sh" 2>/dev/null; echo $?)"
@@ -289,12 +289,89 @@ check "model-read: text alone" "REVIEW=ok" \
   "$(model_read '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}')"
 check "model-read: a refusal fails closed, partial text or not" "yes" \
   "$(model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE"}],"stop_reason":"refusal","stop_details":{"category":"cyber"}}' | grep -q '^CLOSED: Claude declined to verify this PR (cyber)' && echo yes || echo no)"
+check "model-read: a turn that still wants to read is not a verdict" "yes" \
+  "$(model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE"},{"type":"tool_use","id":"t","name":"read_file","input":{}}],"stop_reason":"tool_use"}' | grep -q '^CLOSED: Claude verification was still reading' && echo yes || echo no)"
 check "model-read: thinking that used the whole cap says so" "yes" \
   "$(model_read '{"content":[{"type":"thinking","thinking":"","signature":"s"}],"stop_reason":"max_tokens"}' | grep -q 'output-token cap' && echo yes || echo no)"
 check "model-read: no text fails closed" "yes" \
   "$(model_read '{"content":[],"stop_reason":"end_turn"}' | grep -q '^CLOSED: Claude verification did not' && echo yes || echo no)"
 check "model-read: an HTTP error fails closed" "yes" \
   "$(model_read '{"error":{"message":"x"}}' 400 | grep -q '^CLOSED: Claude verification did not' && echo yes || echo no)"
+
+check "payload sends no full-file bundle" "yes" \
+  "$(echo SENTINEL_FULL_FILE > "$WORK/full_files.txt"; build_payload b
+     grep -q SENTINEL_FULL_FILE "$WORK/payload.json" && echo no || echo yes)"
+rm -f "$WORK/full_files.txt"
+
+# --- read-loop --------------------------------------------------------------
+# `ask` is stubbed: call N answers with resp.N, or the last one there is. `gh`
+# prints the URL it was given, so a test sees exactly what was fetched.
+RL="$WORK/rl"
+mkdir -p "$RL/bin"
+cat > "$RL/bin/gh" <<'GH'
+#!/usr/bin/env bash
+url="${*: -1}"
+echo "$url" >> gh_calls
+case "$url" in *broken*) exit 1 ;; *big*) head -c 200000 /dev/zero | tr '\0' x ;; *) echo "BODY $url" ;; esac
+GH
+chmod +x "$RL/bin/gh"
+use() { # PATH... -> a response calling read_file on each
+  jq -cn '{stop_reason: "tool_use", content: ([{type: "thinking", thinking: "", signature: "SIG"}]
+    + [$ARGS.positional | to_entries[] | {type: "tool_use", id: "t\(.key)", name: "read_file", input: {path: .value}}])}' --args "$@"
+}
+DONE='{"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}'
+read_loop() { # RESPONSE... -> runs the loop in $RL
+  local n=0 resp
+  ( cd "$RL" && rm -f resp.* gh_calls asked )
+  : > "$RL/gh_calls"
+  for resp in "$@"; do n=$((n + 1)); printf '%s' "$resp" > "$RL/resp.$n"; done
+  echo '{"messages":[{"role":"user","content":"q"}]}' > "$RL/payload.json"
+  echo '{"tree":[{"path":"a b/#x.go","type":"blob","mode":"100644"},{"path":"broken.go","type":"blob","mode":"100644"},{"path":"big.go","type":"blob","mode":"100644"},{"path":"link","type":"blob","mode":"120000"},{"path":"sub","type":"commit","mode":"160000"},{"path":"dir","type":"tree","mode":"040000"}]}' > "$RL/tree.json"
+  {
+    echo 'N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
+    cat "$WORK/read-loop.sh"
+  } > "$RL/run.sh"
+  ( cd "$RL" && PATH="$RL/bin:$PATH" REPO=o/r HEAD_SHA=abc FAKE_HTTP="${FAKE_HTTP:-200}" bash -e run.sh ) > "$RL/log" 2>&1
+  echo "rc=$?" >> "$RL/log"
+}
+result() { jq -r --argjson i "$1" '.messages[2].content[$i] | "\(.is_error // false) \(.content[0:60])"' "$RL/payload.json"; }
+
+# The real `ask` under `bash -e`, with curl answering a fixed status.
+ask_with() { # HTTP_CODE -> prints calls, final HTTP
+  : > "$RL/curls"
+  { echo 'sleep() { :; }; curl() { echo x >> curls; echo "{\"error\":{}}" > body.json; printf %s "$CODE"; }'
+    cat "$WORK/ask.sh"; echo 'ask; echo "after HTTP=$HTTP"'; } > "$RL/ask-run.sh"
+  ( cd "$RL" && CODE="$1" ANTHROPIC_API_KEY=k bash -e ask-run.sh 2>/dev/null | tail -1 )
+  wc -l < "$RL/curls" | tr -d ' '
+}
+check "ask: two rate limits still reach the fail-closed path" "after HTTP=429 2" "$(ask_with 429 | xargs)"
+check "ask: a 4xx is not retried" "after HTTP=400 1" "$(ask_with 400 | xargs)"
+check "ask: a 200 is one call" "after HTTP=200 1" "$(ask_with 200 | xargs)"
+
+read_loop "$DONE"
+check "read-loop: no reads is one call and no fetch" "1 0" "$(cat "$RL/asked") $(wc -l < "$RL/gh_calls" | tr -d ' ')"
+read_loop "$(use 'a b/#x.go')" "$DONE"
+check "read-loop: the file comes back at the head SHA, path encoded" \
+  "false BODY /repos/o/r/contents/a%20b/%23x.go?ref=abc" "$(result 0 | head -1)"
+check "read-loop: the assistant turn is sent back whole" "SIG t0" \
+  "$(jq -r '"\(.messages[1].content[0].signature) \(.messages[2].content[0].tool_use_id)"' "$RL/sent.2")"
+check "read-loop: ends cleanly" "rc=0" "$(tail -1 "$RL/log")"
+read_loop "$(use ../../o/secret/contents/k 'broken.go?ref=main' link sub dir '')" "$DONE"
+check "read-loop: a path that is not a regular file in the tree is never fetched" "0 6" \
+  "$(wc -l < "$RL/gh_calls" | tr -d ' ') $(jq '[.messages[2].content[] | select(.is_error)] | length' "$RL/payload.json")"
+read_loop "$(use broken.go big.go)" "$DONE"
+check "read-loop: a failed fetch is an error, not an empty file" "true the file could not be fetched" "$(result 0 | cut -c1-34)"
+check "read-loop: a long file is cut and says so" "yes" \
+  "$(jq -r '.messages[2].content[1].content' "$RL/payload.json" | grep -q 'truncated at 150KB' && echo yes || echo no)"
+read_loop "$(use big.go big.go big.go big.go big.go big.go)" "$DONE"
+check "read-loop: the byte limit stops further fetches" "4" "$(wc -l < "$RL/gh_calls" | tr -d ' ')"
+U=$(use 'a b/#x.go')
+read_loop "$U" "$U" "$U" "$U" "$U" "$U" "$U" "$U"
+check "read-loop: stops after six turns, the last with tools off" "6 none" \
+  "$(cat "$RL/asked") $(jq -r '.tool_choice.type' "$RL/sent.6")"
+check "read-loop: tools stay on before the last turn" "null" "$(jq -r '.tool_choice' "$RL/sent.5")"
+FAKE_HTTP=500 read_loop "$U" "$DONE"
+check "read-loop: an HTTP error ends the loop" "1" "$(cat "$RL/asked")"
 
 # --- bot-lane ---------------------------------------------------------------
 # This block classifies the review lane: deps_bot=true means a scripted APPROVE

@@ -42,7 +42,7 @@ permissions:
 env:
   # The request payload and the verdict footer both read this; bumping one
   # literal without the other posts a verdict attributed to the wrong model.
-  CLAUDE_MODEL: claude-sonnet-4-6
+  CLAUDE_MODEL: claude-haiku-5-5
 
 # No `defaults.run.shell`, deliberately. GitHub's default is `bash -e {0}`
 # WITHOUT pipefail; the pipelines in these steps (grep -o | head, gh api -i |
@@ -1245,7 +1245,11 @@ jobs:
             ($repo_tree | untag) as $repo_tree |
             {
               model: $model,
-              max_tokens: 1024,
+              # Haiku 5.5 thinks by default and thinking counts toward this cap:
+              # sized for the short answer alone, the response is cut off
+              # before the verdict and every PR fails closed.
+              max_tokens: 8192,
+              output_config: {effort: "medium"},
               system: [{
                 type: "text",
                 # Ephemeral cache_control on this block only: it has no
@@ -1254,8 +1258,8 @@ jobs:
                 # every call and would never hit anyway. Keep every per-PR
                 # value out of this block — one varying byte and the cache
                 # never hits — and keep it at or above the minimum cacheable
-                # length for the model (1024 tokens on Sonnet 4.6, 4096 on
-                # Opus 4.6 / Haiku 4.5): below that floor caching silently
+                # length for the model (it differs per model; see the prompt
+                # caching docs): below that floor caching silently
                 # stops with no error, so a future edit that shrinks this
                 # text could drop the benefit with nothing to notice it.
                 text: (
@@ -1334,16 +1338,23 @@ jobs:
             esac
           done
 
+          # test: begin model-read
           REVIEW=""
           STOP_REASON=""
           case "$HTTP" in
             2??)
-              REVIEW=$(jq -r '.content[0].text // empty' body.json)
+              # By type, not position: content[0] can be a thinking block,
+              # which has no text and would read as an empty review.
+              REVIEW=$(jq -r '[.content[]? | select(.type == "text") | .text] | join("")' body.json)
               STOP_REASON=$(jq -r '.stop_reason // ""' body.json)
               jq -c '.usage // {}' body.json || true ;;
           esac
 
-          if [ -z "$REVIEW" ]; then
+          if [ "$STOP_REASON" = "refusal" ]; then
+            fail_closed "Claude declined to verify this PR ($(jq -r '.stop_details.category // "no category given"' body.json)) — failing closed; a person has to review it."
+            exit 0
+          fi
+          if [ -z "$REVIEW" ] && [ "$STOP_REASON" != "max_tokens" ]; then
             fail_closed "Claude verification did not return a usable response (HTTP $HTTP) — failing closed; see the run log."
             exit 0
           fi
@@ -1353,6 +1364,8 @@ jobs:
             fail_closed "Claude verification hit the output-token cap before reaching a verdict — failing closed. Partial review:"$'\n\n'"$REVIEW"
             exit 0
           fi
+
+          # test: end model-read
 
           # test: begin model-write
           printf '%s' "$REVIEW" > model.md

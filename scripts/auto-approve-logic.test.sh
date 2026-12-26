@@ -51,7 +51,7 @@ run_block() { # NAME [env assignments...] -> runs in $WORK under bash -e
   ( cd "$WORK" && env "$@" bash -e "$WORK/$name.sh" )
 }
 
-for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review tree-guard contents-fetch threads-paginate untag model-write; do
+for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review tree-guard contents-fetch threads-paginate untag model-read model-write; do
   extract "$name" > "$WORK/$name.sh"
   check "extract: $name non-empty" "yes" "$([[ -s "$WORK/$name.sh" ]] && echo yes || echo no)"
   check "extract: $name parses" "0" "$(bash -n "$WORK/$name.sh" 2>/dev/null; echo $?)"
@@ -271,6 +271,30 @@ check "untag: gatekeeper instructions live only in system, never in messages[0].
 check "system carries an ephemeral cache_control breakpoint" "yes" \
   "$(build_payload b; jq -e '.system[0].cache_control == {"type":"ephemeral"}' \
        "$WORK/payload.json" >/dev/null 2>&1 && echo yes || echo no)"
+
+check "payload leaves room for thinking and sets effort" "yes" \
+  "$(build_payload b; jq -e '.max_tokens >= 4096 and .output_config.effort == "medium" and (has("thinking") | not)' \
+       "$WORK/payload.json" >/dev/null 2>&1 && echo yes || echo no)"
+
+# --- model-read -------------------------------------------------------------
+# Prints REVIEW when the response is usable, else the fail_closed reason.
+model_read() { # BODY_JSON [HTTP]
+  printf '%s' "$1" > "$WORK/body.json"
+  ( cd "$WORK" && { echo 'fail_closed() { echo "CLOSED: $1"; }'; cat model-read.sh; echo 'echo "REVIEW=$REVIEW"'; } > mr.sh \
+      && HTTP="${2:-200}" bash -e mr.sh ) | grep -E '^(CLOSED|REVIEW)' | cut -c1-60
+}
+check "model-read: skips the thinking block" "REVIEW=ok" \
+  "$(model_read '{"content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"ok"}],"stop_reason":"end_turn"}')"
+check "model-read: text alone" "REVIEW=ok" \
+  "$(model_read '{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}')"
+check "model-read: a refusal fails closed, partial text or not" "yes" \
+  "$(model_read '{"content":[{"type":"text","text":"## Verdict\nAPPROVE"}],"stop_reason":"refusal","stop_details":{"category":"cyber"}}' | grep -q '^CLOSED: Claude declined to verify this PR (cyber)' && echo yes || echo no)"
+check "model-read: thinking that used the whole cap says so" "yes" \
+  "$(model_read '{"content":[{"type":"thinking","thinking":"","signature":"s"}],"stop_reason":"max_tokens"}' | grep -q 'output-token cap' && echo yes || echo no)"
+check "model-read: no text fails closed" "yes" \
+  "$(model_read '{"content":[],"stop_reason":"end_turn"}' | grep -q '^CLOSED: Claude verification did not' && echo yes || echo no)"
+check "model-read: an HTTP error fails closed" "yes" \
+  "$(model_read '{"error":{"message":"x"}}' 400 | grep -q '^CLOSED: Claude verification did not' && echo yes || echo no)"
 
 # --- bot-lane ---------------------------------------------------------------
 # This block classifies the review lane: deps_bot=true means a scripted APPROVE

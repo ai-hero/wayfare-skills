@@ -24,6 +24,12 @@ import base64, datetime, difflib, importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("bump_check", sys.argv[1])
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
+for url in ("file:///etc/hosts", "http://registry.npmjs.org/a"):
+    try:
+        b.get(url)
+        raise SystemExit(f"get() opened {url}")
+    except b.Unread:
+        pass
 
 OLD = "2020-01-01T00:00:00Z"
 FRESH = datetime.datetime.now(datetime.timezone.utc).isoformat()

@@ -79,16 +79,18 @@ def once(f):
 
 @once
 def get(url, data=None):
+    # Part of every URL is a name from the PR. urlopen also reads file:// paths.
+    if not url.startswith("https://"):
+        raise Unread(url[:70])
+    ask = urllib.request.Request(
+        url,
+        data=data.encode() if data else None,
+        headers={"User-Agent": "dep-check", "Accept-Encoding": "gzip"},
+    )
     for i in range(3):
         try:
-            with urllib.request.urlopen(
-                urllib.request.Request(
-                    url,
-                    data=data.encode() if data else None,
-                    headers={"User-Agent": "dep-check", "Accept-Encoding": "gzip"},
-                ),
-                timeout=60,
-            ) as r:
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+            with urllib.request.urlopen(ask, timeout=60) as r:
                 b = r.read()
                 return json.loads(gzip.decompress(b) if r.headers.get("Content-Encoding") == "gzip" else b)
         except urllib.error.HTTPError as e:

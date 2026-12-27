@@ -220,7 +220,6 @@ __marimo__/
 !.claude/skills/
 !.claude/rules/
 !.claude/settings.json
-!.claude/approvals.yaml
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 

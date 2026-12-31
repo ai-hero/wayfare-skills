@@ -51,7 +51,7 @@ run_block() { # NAME [env assignments...] -> runs in $WORK under bash -e
   ( cd "$WORK" && env "$@" bash -e "$WORK/$name.sh" )
 }
 
-for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list diff-rebuild diff-coverage gap-gate fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review prior-review-route review-scope still-read late-push tree-guard contents-fetch threads-paginate untag ask read-loop model-read model-write; do
+for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list diff-rebuild diff-coverage gap-gate sign-in fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review prior-review-route review-scope still-read late-push tree-guard contents-fetch threads-paginate untag ask read-loop model-read model-write; do
   extract "$name" > "$WORK/$name.sh"
   check "extract: $name non-empty" "yes" "$([[ -s "$WORK/$name.sh" ]] && echo yes || echo no)"
   check "extract: $name parses" "0" "$(bash -n "$WORK/$name.sh" 2>/dev/null; echo $?)"
@@ -315,6 +315,8 @@ for sr in model_context_window_exceeded pause_turn schema_enforcement_failed; do
   check "model-read: stop reason $sr carries no verdict" "yes" \
     "$(model_read "$body" | grep -q '^CLOSED: Claude verification stopped early' && echo yes || echo no)"
 done
+check "model-read: a failed renewal is the stated reason" "yes" \
+  "$(AUTH_ERROR='renewal refused' model_read '{"stop_reason":"tool_use","content":[]}' | grep -q '^CLOSED: Could not sign in to Claude: renewal refused' && echo yes || echo no)"
 check "model-read: a missing stop reason carries no verdict" "yes" \
   "$(model_read '{"content":[{"type":"text","text":"x"}]}' | grep -q '^CLOSED: Claude verification stopped early' && echo yes || echo no)"
 check "model-read: a body that is not JSON fails closed" "yes" \
@@ -543,27 +545,27 @@ result() { jq -r --argjson i "$1" '.messages[2].content[$i] | "\(.is_error // fa
 # The real `ask` under `bash -e`, with curl answering a fixed status.
 ask_with() { # HTTP_CODE -> prints calls, final HTTP
   : > "$RL/curls"
-  { echo 'sleep() { :; }; curl() { echo x >> curls; echo "{\"error\":{}}" > body.json; printf %s "$CODE"; }'
+  { echo 'sleep() { :; }; CLAUDE_AUTH=key; sign_in() { :; }; auth_header() { :; }; curl() { echo x >> curls; echo "{\"error\":{}}" > body.json; printf %s "$CODE"; }'
     cat "$WORK/ask.sh"; echo 'ask; echo "after HTTP=$HTTP"'; } > "$RL/ask-run.sh"
-  ( cd "$RL" && CODE="$1" ANTHROPIC_API_KEY=k bash -e ask-run.sh 2>/dev/null | tail -1 )
+  ( cd "$RL" && CODE="$1" bash -e ask-run.sh 2>/dev/null | tail -1 )
   wc -l < "$RL/curls" | tr -d ' '
 }
 check "ask: two rate limits still reach the fail-closed path" "after HTTP=429 2" "$(ask_with 429 | xargs)"
 check "ask: a 4xx is not retried" "after HTTP=400 1" "$(ask_with 400 | xargs)"
 check "ask: a 500 is retried" "after HTTP=500 2" "$(ask_with 500 | xargs)"
 : > "$RL/curls"
-{ echo 'sleep() { :; }; curl() { echo x >> curls; printf 000; return 28; }'
+{ echo 'sleep() { :; }; sign_in() { :; }; auth_header() { :; }; curl() { echo x >> curls; printf 000; return 28; }'
   cat "$WORK/ask.sh"; echo 'ask; echo "after HTTP=$HTTP"'; } > "$RL/ask-run.sh"
 check "ask: a curl timeout is retried and still reaches the fail-closed path" "after HTTP=000 2" \
-  "$( ( cd "$RL" && ANTHROPIC_API_KEY=k bash -e ask-run.sh 2>/dev/null | tail -1; wc -l < curls ) | xargs)"
-ask_limit() { ( cd "$RL" && { echo 'curl() { echo "$*" > curl_args; printf 200; }'; cat "$WORK/ask.sh"; echo ask; } > al.sh && ANTHROPIC_API_KEY=k REVIEW_CODE="$1" bash -e al.sh; grep -o -- '--max-time [0-9]*' curl_args ); }
+  "$( ( cd "$RL" && bash -e ask-run.sh 2>/dev/null | tail -1; wc -l < curls ) | xargs)"
+ask_limit() { ( cd "$RL" && { echo 'sign_in() { :; }; auth_header() { :; }; curl() { echo "$*" > curl_args; printf 200; }'; cat "$WORK/ask.sh"; echo ask; } > al.sh && REVIEW_CODE="$1" bash -e al.sh; grep -o -- '--max-time [0-9]*' curl_args ); }
 check "ask: a description check keeps its limit" "--max-time 180" "$(ask_limit false)"
 check "ask: a review of the code gets longer" "--max-time 420" "$(ask_limit true)"
 check "ask: ...but no reading call runs into the last one's time" "--max-time 120" \
-  "$( ( cd "$RL" && { echo 'SECONDS=900; curl() { echo "$*" > curl_args; printf 200; }'; cat "$WORK/ask.sh"; echo ask; } > al.sh && ANTHROPIC_API_KEY=k REVIEW_CODE=true bash -e al.sh; grep -o -- '--max-time 1[12][0-9]' curl_args ) | sed 's/11[0-9]/120/')"
+  "$( ( cd "$RL" && { echo 'SECONDS=900; sign_in() { :; }; auth_header() { :; }; curl() { echo "$*" > curl_args; printf 200; }'; cat "$WORK/ask.sh"; echo ask; } > al.sh && REVIEW_CODE=true bash -e al.sh; grep -o -- '--max-time 1[12][0-9]' curl_args ) | sed 's/11[0-9]/120/')"
 : > "$RL/curls"
 check "ask: ...and with no time left nothing is sent" "HTTP=000 0" \
-  "$( ( cd "$RL" && { echo 'SECONDS=1019; curl() { echo x >> curls; printf 200; }'; cat "$WORK/ask.sh"; echo 'ask; echo "HTTP=$HTTP"'; } > al.sh && ANTHROPIC_API_KEY=k REVIEW_CODE=true bash -e al.sh; wc -l < curls ) | xargs)"
+  "$( ( cd "$RL" && { echo 'SECONDS=1019; sign_in() { :; }; auth_header() { :; }; curl() { echo x >> curls; printf 200; }'; cat "$WORK/ask.sh"; echo 'ask; echo "HTTP=$HTTP"'; } > al.sh && REVIEW_CODE=true bash -e al.sh; wc -l < curls ) | xargs)"
 check "ask: a 200 is one call" "after HTTP=200 1" "$(ask_with 200 | xargs)"
 
 read_loop "$DONE"
@@ -639,6 +641,156 @@ check "read-loop: each call gets its own result, an unknown tool an error" "tA:t
   "$(jq -r '[.messages[2].content[] | "\(.tool_use_id):\(.is_error // false)"] | join(" ")' "$RL/payload.json")"
 FAKE_HTTP=500 read_loop "$U" "$DONE"
 check "read-loop: an HTTP error ends the loop" "1" "$(cat "$RL/asked")"
+
+# --- sign-in ----------------------------------------------------------------
+# curl and jq are programs on PATH here, not functions, so their arguments are
+# what a process listing on the runner would show. curl answers call N to an
+# endpoint from NAME.N, or from NAME when there is no such file; line 1 is the
+# HTTP status.
+SI="$WORK/si"; mkdir -p "$SI/bin"
+cat > "$SI/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >> argv
+out="" cfg="" data=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift ;;
+    -K) cfg=$2; shift ;;
+    -d) data=$2; shift ;;
+    http*) url=$1 ;;
+  esac
+  shift
+done
+case "$url" in *audience=*) name=github ;; */oauth/token) name=exchange ;; */messages) name=messages ;; *) name=other ;; esac
+echo "$url" >> "$name.url"
+n=$(wc -l < "$name.url" | tr -d ' ')
+[ "$cfg$data" = "" ] || { [ "$cfg" = - ] || [ "$data" = @- ]; } && cat > "$name.stdin.$n"
+answer=$name; [ -f "$name.$n" ] && answer=$name.$n
+if [ -n "$out" ]; then sed 1d "$answer" > "$out"; else sed 1d "$answer"; printf '\n'; fi
+head -1 "$answer" | tr -d '\n'
+CURL
+cat > "$SI/bin/jq" <<JQ
+#!/usr/bin/env bash
+printf 'jq %s\n' "\$*" >> argv
+exec "$(command -v jq)" "\$@"
+JQ
+chmod +x "$SI/bin/curl" "$SI/bin/jq"
+si_reset() { # the answers of a rule that works
+  ( cd "$SI" && rm -f argv log ./*.url ./*.stdin.* github* exchange* messages* )
+  printf '200\n{"value":"JWT.one"}' > "$SI/github"
+  printf '200\n{"value":"JWT.two"}' > "$SI/github.2"
+  printf '200\n{"access_token":"sk-ant-oat01-ONE","expires_in":600}' > "$SI/exchange"
+  printf '200\n{"access_token":"sk-ant-oat01-TWO","expires_in":600}' > "$SI/exchange.2"
+  printf '200\n{"ok":true}' > "$SI/messages"
+}
+refuse() { printf '%s\n{"type":"error","error":{"type":"%s","message":"Authentication failed"}}' "$2" "$3" > "$SI/$1"; }
+si_env() { # KEY SCRIPT: runs the block, then SCRIPT, with GitHub's token endpoint on offer
+  { echo 'sleep() { :; }'; cat "$WORK/sign-in.sh" "$WORK/ask.sh"; printf '%s\n' "$2"; } > "$SI/run.sh"
+  ( cd "$SI" && echo '{}' > payload.json && PATH="$SI/bin:$PATH" ANTHROPIC_API_KEY="$1" \
+      ACTIONS_ID_TOKEN_REQUEST_URL="${SI_URL-https://gh.test/token?v=1}" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ.token \
+      CLAUDE_FEDERATION_RULE=fdrl_x CLAUDE_ORGANIZATION=org-x CLAUDE_SERVICE_ACCOUNT=svac_x CLAUDE_WORKSPACE=wrkspc_x \
+      bash -e run.sh ) > "$SI/log" 2>&1
+  echo "rc=$?" >> "$SI/log"
+}
+calls() { local f="$SI/$1.url"; [ -f "$f" ] && wc -l < "$f" | tr -d ' ' || echo 0; }
+# The runner swallows an add-mask line; anything else reaches the log.
+leaks() { { cat "$SI/argv"; grep -v '^::add-mask::' "$SI/log"; } | grep -cE 'JWT\.|sk-ant-|REQ\.token|STORED'; }
+ASK='ask; echo "HTTP=$HTTP auth=$CLAUDE_AUTH error=$AUTH_ERROR"'
+
+si_reset; si_env STORED "$ASK"
+check "sign-in: a good exchange is used, not the stored key" "HTTP=200 auth=oidc error=" "$(grep '^HTTP=' "$SI/log")"
+check "sign-in: the request carries the Claude token" 'header = "Authorization: Bearer sk-ant-oat01-ONE"' "$(cat "$SI/messages.stdin.1")"
+check "sign-in: GitHub is asked for the Claude audience" "https://gh.test/token?v=1&audience=https://api.anthropic.com" "$(cat "$SI/github.url")"
+check "sign-in: GitHub is asked with the run's request token" 'header = "Authorization: Bearer REQ.token"' "$(cat "$SI/github.stdin.1")"
+check "sign-in: the exchange names the rule, account and workspace" \
+  '{"assertion":"JWT.one","federation_rule_id":"fdrl_x","grant_type":"urn:ietf:params:oauth:grant-type:jwt-bearer","organization_id":"org-x","service_account_id":"svac_x","workspace_id":"wrkspc_x"}' \
+  "$(jq -cS . "$SI/exchange.stdin.1")"
+check "sign-in: the log says which sign-in was used, once" "claude_sign_in=github-oidc (token lasts 600s)" "$(grep claude_sign_in "$SI/log")"
+check "sign-in: both tokens are masked" "::add-mask::JWT.one ::add-mask::sk-ant-oat01-ONE" "$(grep '^::add-mask::' "$SI/log" | xargs)"
+check "sign-in: no token in an argument or the log" "0" "$(leaks)"
+check "sign-in: the exchange is sent as JSON, the request with an API version" "1 1" \
+  "$(grep 'v1/oauth/token' "$SI/argv" | grep -c 'Content-Type: application/json') $(grep 'v1/messages' "$SI/argv" | grep -c 'anthropic-version: 2')"
+
+si_reset; si_env "" "$ASK; SECONDS=200; $ASK"
+check "sign-in: a token with over six minutes left is kept" "1 2" "$(calls exchange) $(calls messages)"
+si_reset; si_env "" "$ASK; SECONDS=300; $ASK"
+check "sign-in: a token near expiry is renewed with a new GitHub token" "2 JWT.two" \
+  "$(calls exchange) $(jq -r .assertion "$SI/exchange.stdin.2")"
+check "sign-in: the next request carries the renewed token" 'header = "Authorization: Bearer sk-ant-oat01-TWO"' "$(cat "$SI/messages.stdin.2")"
+check "sign-in: renewal leaks nothing" "0" "$(leaks)"
+si_reset; printf '529\n{"error":{"type":"overloaded_error"}}' > "$SI/messages.1"
+si_env "" "sign_in; ask() { :; }; $(cat "$WORK/ask.sh"); sleep() { SECONDS=\$((SECONDS + 300)); }; $ASK"
+check "sign-in: a retried request renews too" "2 HTTP=200" "$(calls exchange) $(grep -o '^HTTP=[0-9]*' "$SI/log")"
+
+si_reset; refuse exchange 401 authentication_error; si_env STORED "$ASK; $ASK"
+check "sign-in: a refused exchange falls back to the stored key" 'HTTP=200 auth=key error=|header = "x-api-key: STORED"' \
+  "$(grep '^HTTP=' "$SI/log" | tail -1)|$(cat "$SI/messages.stdin.2")"
+check "sign-in: the fallback warns once, with status and type" \
+  "::warning::GitHub sign-in to Claude failed, using the stored key: Claude's token exchange answered HTTP 401 (authentication_error)" \
+  "$(grep '^::warning::' "$SI/log")"
+check "sign-in: a refusal is not retried, and the key is kept" "1" "$(calls exchange)"
+check "sign-in: the log names the stored key" "claude_sign_in=stored-key" "$(grep claude_sign_in "$SI/log")"
+check "sign-in: the fallback leaks nothing" "0" "$(leaks)"
+
+si_reset; refuse exchange 401 authentication_error; si_env "" "$ASK"
+check "sign-in: refused with no key makes no request" "0 HTTP=000 auth= error=Claude's token exchange answered HTTP 401 (authentication_error)" \
+  "$(calls messages) $(grep '^HTTP=' "$SI/log")"
+check "sign-in: refused with no key leaks nothing" "0" "$(leaks)"
+si_reset; refuse exchange.2 401 authentication_error; si_env STORED "$ASK; SECONDS=300; $ASK"
+check "sign-in: a failed renewal keeps a token that covers one more request" "2 HTTP=200 auth=oidc error=" \
+  "$(calls messages) $(grep '^HTTP=' "$SI/log" | tail -1)"
+si_reset; refuse exchange.2 401 authentication_error; si_env "" "$ASK; SECONDS=450; $ASK"
+check "sign-in: a failed renewal with too little left sends nothing more" "1 HTTP=000" \
+  "$(calls messages) $(grep -o '^HTTP=[0-9]*' "$SI/log" | tail -1)"
+check "sign-in: the log states the cause with no key set" "sign-in failed: Claude's token exchange answered HTTP 401 (authentication_error)" \
+  "$(grep '^sign-in failed' "$SI/log")"
+si_reset; refuse exchange 503 api_error; rm "$SI/exchange.2"; si_env "" "$ASK"
+check "sign-in: an exchange that is down is retried once" "2" "$(calls exchange)"
+for down in 'exchange 429' 'github 429' 'github 503'; do
+  # shellcheck disable=SC2086
+  si_reset; refuse ${down/ /.1 } api_error; si_env "" "$ASK"
+  check "sign-in: $down is retried" "HTTP=200 auth=oidc error=" "$(grep '^HTTP=' "$SI/log")"
+done
+si_reset; refuse exchange.1 503 api_error; si_env "" "$ASK"
+check "sign-in: the retry uses a new GitHub token" "HTTP=200 auth=oidc error= JWT.two" \
+  "$(grep '^HTTP=' "$SI/log") $(jq -r .assertion "$SI/exchange.stdin.2")"
+si_reset; SI_URL="" si_env "" "$ASK"
+check "sign-in: no GitHub identity token is named as the cause" "0 yes" \
+  "$(calls github) $(grep -q 'id-token: write is missing' "$SI/log" && echo yes || echo no)"
+si_reset; refuse github 403 forbidden; si_env STORED "$ASK"
+check "sign-in: GitHub refusing its own token falls back" "0 HTTP=200 auth=key error=" "$(calls exchange) $(grep '^HTTP=' "$SI/log")"
+si_reset; printf '200\n{"access_token":"a\\"\\nurl = \\"https://evil.test","expires_in":600}' > "$SI/exchange"; rm "$SI/exchange.2"; si_env "" "$ASK"
+check "sign-in: a token that could add a curl option is refused" "0" "$(calls messages)"
+si_reset; printf '200\n{"access_token":"sk-ant-oat01-ONE"}' > "$SI/exchange"; si_env "" "$ASK; $ASK"
+check "sign-in: a token with no stated life is renewed every time" "2" "$(calls exchange)"
+
+for code in 401 403; do
+  si_reset; refuse messages.1 "$code" refused; si_env STORED "$ASK"
+  check "ask: a Claude token the API refuses with $code falls back to the stored key" "HTTP=200 auth=key error=" "$(grep '^HTTP=' "$SI/log")"
+done
+si_reset; refuse messages.1 529 overloaded_error; refuse messages.2 403 permission_error; si_env STORED "$ASK"
+check "ask: a refusal on the retry still sends the stored key" 'HTTP=200 auth=key error=|header = "x-api-key: STORED"' \
+  "$(grep '^HTTP=' "$SI/log")|$(cat "$SI/messages.stdin.3")"
+si_reset; refuse messages 401 authentication_error; si_env STORED "$ASK"
+check "ask: a stored key that is refused too ends the loop" "2 HTTP=401 auth=key error=" "$(calls messages) $(grep '^HTTP=' "$SI/log")"
+si_reset; refuse messages 403 permission_error; si_env "" "$ASK"
+check "ask: refused with no key stops at one request" "1 HTTP=403 auth=oidc error=" "$(calls messages) $(grep '^HTTP=' "$SI/log")"
+
+for line in 'CLAUDE_FEDERATION_RULE: fdrl_[A-Za-z0-9]{24}' 'CLAUDE_ORGANIZATION: [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' 'CLAUDE_SERVICE_ACCOUNT: svac_[A-Za-z0-9]{24}' 'CLAUDE_WORKSPACE: wrkspc_[A-Za-z0-9]{24}'; do
+  check "verify step env: ${line%%:*}" "1" "$(grep -cE "^ +$line( #.*)?\$" <<<"$verify_step")"
+done
+# shellcheck disable=SC2016
+check "verify step env: the fallback key is passed in" "1" "$(grep -cF 'ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}' <<<"$verify_step")"
+# Read as YAML, so a commented-out block does not pass.
+job_env=$(uv run --quiet --no-project --with-requirements "$HERE/check_docs.py" python -c "
+import yaml
+e = yaml.safe_load(open('$WF'))['jobs']['claude-approve'].get('environment')
+print(e['name'], e['deployment']) if isinstance(e, dict) else print(e)
+")
+check "the job's identity is its own, with no deployment record" "auto-approve False" "$job_env"
+check "only the sign-in block reads the GitHub token request" \
+  "$(grep -cF ACTIONS_ID_TOKEN_REQUEST "$WORK/sign-in.sh")" "$(grep -cF ACTIONS_ID_TOKEN_REQUEST "$WF")"
+check "workflow asks for id-token: write" "1" "$(grep -c '^  id-token: write$' "$WF")"
 
 # --- bot-lane ---------------------------------------------------------------
 # This block classifies the review lane: deps_bot=true means a scripted APPROVE

@@ -170,8 +170,8 @@ print(','.join(sorted(k for k in ep if k not in cp)) or 'none')
 ")
 check "contract: caller grants every scope the callee declares" "none" "$missing_perms"
 
-# Pinned by name because the check above cannot see it: the caller has to grant
-# this BEFORE the callee declares it, and it compares names, not levels.
+# Pinned by name because the check above compares names, not levels:
+# `id-token: read` would pass it.
 id_token=$(yaml_py -c "
 import yaml
 print((list(yaml.safe_load(open('$SOURCE'))['jobs'].values())[0].get('permissions') or {}).get('id-token'))

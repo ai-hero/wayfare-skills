@@ -35,9 +35,9 @@ That file has a blast radius no other file here has:
   pair, an approval collected on a benign diff survives a force-push and ships
   fleet-wide seconds later.
 - **Roll back by reverting on `main`.** That is the whole procedure.
-- **Never rename or move it without sequencing.** Consumers reference it by
-  exact path, so a rename breaks auto-approve, the very mechanism that approves
-  the PRs fixing it. Bank the consumer approvals first, then flip.
+- **Never rename or move it without sequencing.** Consumers and the Claude
+  federation rule reference its exact path, so a rename breaks auto-approve, the
+  mechanism that approves the PRs fixing it. Bank those approvals first.
 
 `assets/auto-approve/caller.yaml` is what gets installed into consumers. It is
 not the logic and must stay small.

@@ -14,8 +14,13 @@ on:
     # and cannot be declared here.
     secrets:
       ANTHROPIC_API_KEY:
+        # Used only when the GitHub sign-in in the verify step fails, or
+        # Claude refuses the token it gave. Do not
+        # delete the declaration while a caller still passes the secret: that
+        # is a startup error in the caller's repo, with no verdict.
+        #
         # Not `required: true`. The verify step already fails closed with a
-        # REQUEST_CHANGES verdict posted on the PR when this is unset;
+        # REQUEST_CHANGES verdict posted on the PR when it cannot sign in;
         # making it required replaces that readable verdict with an opaque
         # workflow-config error raised before any step runs.
         required: false
@@ -38,6 +43,8 @@ permissions:
   contents: read
   checks: read
   statuses: read
+  # The verify step exchanges this run's GitHub identity for a Claude token.
+  id-token: write
 
 env:
   # The request payload and the verdict footer both read this; bumping one
@@ -54,6 +61,16 @@ env:
 jobs:
   claude-approve:
     runs-on: ubuntu-latest
+    # Keeps this job's identity token apart from the caller's own. Without it
+    # the token's subject is `repo:OWNER/REPO:ref:refs/heads/main`, the one a
+    # calling repo's cloud and registry rules trust to publish, and this job
+    # reads text that PR authors write. With it the subject ends in
+    # `:environment:auto-approve`. GitHub creates the environment on first use,
+    # in the calling repo. No service may trust that subject for anything else.
+    environment:
+      name: auto-approve
+      # An approval is not a deploy, so it leaves no deployment record.
+      deployment: false
     # The model step can take 16 minutes (see the read loop), 24 when it
     # reviews the code, and fetching a few hundred changed files several more.
     # Hitting this cap posts only a crash notice, never the cause. Do not raise
@@ -1253,6 +1270,14 @@ jobs:
         id: verify
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Identifiers, not secrets: the rule accepts only a token GitHub
+          # signed for this file at refs/heads/main, called from this org. So
+          # moving or renaming this file, or running it from a branch, makes
+          # every exchange fail.
+          CLAUDE_FEDERATION_RULE: fdrl_01TwpXToAB31Ni7GxMu6Ai5B # pragma: allowlist secret
+          CLAUDE_ORGANIZATION: 34dee1e9-8d80-4b6f-a835-3fd8ea38817e
+          CLAUDE_SERVICE_ACCOUNT: svac_012bu9PEpkJypcaoihAo2njJ
+          CLAUDE_WORKSPACE: wrkspc_01NYpLaG5vqNVPqiU8UEANMV # pragma: allowlist secret
           UNREADABLE: ${{ steps.pr.outputs.unreadable }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -1276,14 +1301,6 @@ jobs:
             } > review.md
           }
 
-          # Fail closed early if the key is missing: skip the wasted API call
-          # and give a precise reason. (A missing key would otherwise surface
-          # as a generic 401 on the curl below, which also fails closed. This
-          # just states the actual cause.)
-          if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-            fail_closed "ANTHROPIC_API_KEY is not set — cannot run verification; failing closed."
-            exit 0
-          fi
           if [ "${UNREADABLE:-0}" -gt 0 ]; then
             fail_closed "$UNREADABLE changed file(s) could not be fetched (see the run log), so the description could not be checked against them; re-run \`@auto-approve\`."
             exit 0
@@ -1380,6 +1397,111 @@ jobs:
               reviews.json | head -c 30000 > last_request.txt
           fi
           # test: end review-scope
+
+          # test: begin sign-in
+          # Tokens reach curl and jq on stdin, never as arguments, which any
+          # process on the runner can read. `printf` is a bash builtin, so its
+          # arguments never become a process's.
+          CLAUDE_AUTH=""
+          CLAUDE_TOKEN=""
+          CLAUDE_TOKEN_EXPIRES=0
+          AUTH_ERROR=""
+          # Masked before anything else can print it. The charset check keeps a
+          # quote or newline out of the curl config the token is written into.
+          keep_token() { # TOKEN
+            [[ "$1" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || return 1
+            printf '::add-mask::%s\n' "$1"
+          }
+          http_problem() { # WHO, reads RESP -> sets PROBLEM to status and type
+            local type
+            type=$(printf '%s' "${RESP%$'\n'*}" | jq -r '.error | if type == "object" then .type else . end // empty' 2>/dev/null | tr -cd 'A-Za-z0-9_.-' | head -c 60) || type=""
+            PROBLEM="$1 answered HTTP ${RESP##*$'\n'} (${type:-no error type})"
+          }
+          # One GitHub token buys one exchange, so a retry has to fetch another.
+          exchange() { # -> 0 signed in, 1 refused, 2 worth one retry; sets PROBLEM
+            local jwt token ttl started=$SECONDS
+            if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+              PROBLEM="this run has no GitHub identity token (id-token: write is missing)"
+              return 1
+            fi
+            RESP=$(printf 'header = "Authorization: Bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              | curl -sS --max-time 20 -K - -w '\n%{http_code}' \
+                  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com") || true
+            jwt=$(printf '%s' "${RESP%$'\n'*}" | jq -r '.value // empty' 2>/dev/null) || jwt=""
+            if ! keep_token "$jwt"; then
+              http_problem "GitHub's token endpoint"
+              case "${RESP##*$'\n'}" in 429) return 2 ;; 4??) return 1 ;; *) return 2 ;; esac
+            fi
+            RESP=$(printf '%s' "$jwt" \
+              | jq -Rsc --arg rule "$CLAUDE_FEDERATION_RULE" --arg org "$CLAUDE_ORGANIZATION" \
+                  --arg account "$CLAUDE_SERVICE_ACCOUNT" --arg workspace "$CLAUDE_WORKSPACE" \
+                  '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: .,
+                    federation_rule_id: $rule, organization_id: $org,
+                    service_account_id: $account, workspace_id: $workspace}' \
+              | curl -sS --max-time 20 -w '\n%{http_code}' -H "Content-Type: application/json" \
+                  -d @- https://api.anthropic.com/v1/oauth/token) || true
+            token=$(printf '%s' "${RESP%$'\n'*}" | jq -r '.access_token // empty' 2>/dev/null) || token=""
+            if ! keep_token "$token"; then
+              http_problem "Claude's token exchange"
+              case "${RESP##*$'\n'}" in 429) return 2 ;; 4??) return 1 ;; *) return 2 ;; esac
+            fi
+            ttl=$(printf '%s' "${RESP%$'\n'*}" | jq -r '.expires_in // 0 | floor' 2>/dev/null) || ttl=0
+            [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=0
+            CLAUDE_TOKEN=$token
+            CLAUDE_TOKEN_EXPIRES=$((started + ttl))
+            CLAUDE_AUTH=oidc
+            echo "claude_sign_in=github-oidc (token lasts ${ttl}s)"
+          }
+          # For the move off the stored key only: a mistake in the federation
+          # rule would otherwise stop approvals in every repo at once.
+          use_stored_key() { # PROBLEM
+            [ -n "${ANTHROPIC_API_KEY:-}" ] || return 1
+            echo "::warning::GitHub sign-in to Claude failed, using the stored key: $1"
+            echo "claude_sign_in=stored-key"
+            CLAUDE_AUTH=key
+          }
+          # Called before every request. The step can run 24 minutes and a
+          # Claude token lasts at most twice what its GitHub token had left,
+          # about 10, so one sign-in at the start does not cover the last call.
+          sign_in() { # [SECONDS THE NEXT REQUEST MAY TAKE]
+            local rc=0 need=${1:-180}
+            # A retry that signs in must not be refused for the failure before it.
+            AUTH_ERROR=""
+            [ "$CLAUDE_AUTH" != key ] || return 0
+            if [ "$CLAUDE_AUTH" = oidc ] && [ $((CLAUDE_TOKEN_EXPIRES - SECONDS)) -ge $((need + 180)) ]; then
+              return 0
+            fi
+            exchange || rc=$?
+            if [ "$rc" -eq 2 ]; then
+              echo "sign-in attempt failed: $PROBLEM" >&2
+              sleep 5
+              rc=0
+              exchange || rc=$?
+            fi
+            [ "$rc" -ne 0 ] || return 0
+            echo "sign-in failed: $PROBLEM" >&2
+            # The old token may still cover this request. The next call tries
+            # to renew again.
+            if [ "$CLAUDE_AUTH" = oidc ] && [ $((CLAUDE_TOKEN_EXPIRES - SECONDS)) -ge $((need + 20)) ]; then
+              return 0
+            fi
+            use_stored_key "$PROBLEM" && return 0
+            AUTH_ERROR="$PROBLEM"
+            return 1
+          }
+          auth_header() { # -> a curl config, for `curl -K -`
+            if [ "$CLAUDE_AUTH" = key ]; then
+              printf 'header = "x-api-key: %s"\n' "$ANTHROPIC_API_KEY"
+            else
+              printf 'header = "Authorization: Bearer %s"\n' "$CLAUDE_TOKEN"
+            fi
+          }
+          # test: end sign-in
+
+          if ! sign_in; then
+            fail_closed "Could not sign in to Claude: $AUTH_ERROR — failing closed; see the run log."
+            exit 0
+          fi
 
           PR_TITLE=$(cat pr_title.txt)
           PR_BODY=$(cat pr_body.txt)
@@ -1526,8 +1648,8 @@ jobs:
 
           # Not `curl -f`: that discards the error body, and the body is the
           # only place "prompt is too long" or "invalid model" ever appears.
-          # Retry once on 5xx/429/529 only: a 4xx is deterministic and comes
-          # back identical.
+          # Retry once on 5xx/429/529, and on 401/403 only by changing to the
+          # stored key: any other 4xx is deterministic and comes back identical.
           # test: begin ask
           # A review of the code thinks for longer than 180 seconds. No call of
           # it runs past ASK_END: the read loop keeps the time after that for
@@ -1535,20 +1657,43 @@ jobs:
           ASK_LIMIT=180
           ASK_END=
           if [ "${REVIEW_CODE:-}" != false ]; then ASK_LIMIT=420; ASK_END=1020; fi
+          time_left() { # -> the seconds the next request may take
+            if [ -n "$ASK_END" ] && [ $((ASK_END - SECONDS)) -lt "$ASK_LIMIT" ]; then
+              echo $((ASK_END - SECONDS))
+            else
+              echo "$ASK_LIMIT"
+            fi
+          }
           ask() {
-            local limit=$ASK_LIMIT
+            local attempt=1 limit
             HTTP=000
-            for attempt in 1 2; do
-              if [ -n "$ASK_END" ] && [ $((ASK_END - SECONDS)) -lt "$limit" ]; then limit=$((ASK_END - SECONDS)); fi
+            while [ "$attempt" -le 2 ]; do
+              limit=$(time_left)
+              [ "$limit" -ge 10 ] || break
+              sign_in "$limit" || break
+              # Signing in can take over a minute of what was left.
+              limit=$(time_left)
               [ "$limit" -ge 10 ] || break
               rm -f body.json
-              HTTP=$(curl -sS --max-time "$limit" -o body.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+              HTTP=$(auth_header | curl -sS --max-time "$limit" -o body.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+                   -K - \
                    -H "Content-Type: application/json" \
-                   -H "x-api-key: $ANTHROPIC_API_KEY" \
                    -H "anthropic-version: 2023-06-01" \
                    -d @payload.json) || HTTP=000
               case "$HTTP" in
                 2??) break ;;
+                401|403)
+                  echo "attempt $attempt: HTTP $HTTP" >&2
+                  [ -s body.json ] && jq -c '.error // .' body.json >&2 || true
+                  # The exchange can succeed and the token still be refused,
+                  # when the rule grants the wrong scope or workspace.
+                  # Not counted as an attempt, or a refusal on the second one
+                  # would change to the key and never send it. The key is
+                  # never swapped back, so this happens once.
+                  if [ "$CLAUDE_AUTH" = oidc ] && use_stored_key "the Messages API answered HTTP $HTTP"; then
+                    continue
+                  fi
+                  break ;;
                 000|429|5??)
                   echo "attempt $attempt: HTTP $HTTP" >&2
                   [ -s body.json ] && jq -c '.error // .' body.json >&2 || true
@@ -1558,6 +1703,7 @@ jobs:
                   [ -s body.json ] && jq -c '.error // .' body.json >&2 || true
                   break ;;
               esac
+              attempt=$((attempt + 1))
             done
             # The last attempt's failed test would otherwise be the return
             # status, and `bash -e` would end the step with no verdict.
@@ -1676,6 +1822,10 @@ jobs:
           # test: begin model-read
           REVIEW=""
           STOP_REASON=""
+          if [ -n "${AUTH_ERROR:-}" ]; then
+            fail_closed "Could not sign in to Claude: $AUTH_ERROR — failing closed; see the run log, then re-run \`@auto-approve\`."
+            exit 0
+          fi
           if [ -n "$READ_FAILED" ]; then
             fail_closed "Claude asked for a file that could not be read ($(tr -d '`\n\r' <<<"$READ_FAILED")) — failing closed; see the run log, then re-run \`@auto-approve\`."
             exit 0

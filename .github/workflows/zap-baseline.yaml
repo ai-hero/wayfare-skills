@@ -108,7 +108,7 @@ jobs:
           chmod -R a+rwX .
           docker compose -f docker-compose.dev.yaml up --build -d --renew-anon-volumes
           app=$(docker ps -q --filter "publish=$HOST_PORT")
-          port=$(docker port "$app" | sed -n "s|/tcp -> .*:$HOST_PORT\$||p" | sort -u)
+          port=$([ -z "$app" ] || docker port "$app" | sed -n "s|/tcp -> .*:$HOST_PORT\$||p" | sort -u)
           [[ "$port" =~ ^[0-9]+$ ]] || { echo "::error::no running container publishes $HOST_PORT"; exit 1; }
           echo "APP_CONTAINER=$app" >> "$GITHUB_ENV"
           echo "APP_ORIGIN=https://localhost:$port" >> "$GITHUB_ENV"

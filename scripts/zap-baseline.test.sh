@@ -97,7 +97,8 @@ mkdir -p "$WORK/bin"
 cat > "$WORK/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  ps*) echo abc123 ;;
+  ps*) echo "${FAKE_APP-abc123}" ;;
+  "port ") exit 1 ;;
   port*) printf '%b' "$FAKE_PORTS" ;;
   *zap-baseline.py*) printf '%s\n' "$@" > "$ARGV" ;;
   *" curl "*) echo "$FAKE_CODE" ;;
@@ -111,7 +112,7 @@ step() { # STEP CODE PORTS -> rc
   : > "$WORK/env"
   (cd "$WORK/repo" && PATH="$WORK/bin:$PATH" FAKE_CODE="$2" FAKE_PORTS="$3" ARGV="$WORK/argv" \
     RUNNER_TEMP="$WORK" GITHUB_ENV="$WORK/env" IMAGE=img ZAP_OPTIONS="-config guard" HOST_PORT=33099 START_PATH=/status APP_CONTAINER=abc123 \
-    APP_ORIGIN=https://localhost:3000 bash -e "$WORK/$1.sh" > /dev/null 2>&1)
+    APP_ORIGIN=https://localhost:3000 bash -e "$WORK/$1.sh" > "$WORK/said" 2>&1)
   echo $?
 }
 after() { grep -A1 "^$1\$" "$WORK/argv" 2>/dev/null | tail -1; }
@@ -121,6 +122,8 @@ check "the app's own port is found" "0 https://localhost:3001" \
 check "an IPv4 and an IPv6 binding are one port" "0" \
   "$(step 'Boot the dev stack' 200 '3000/tcp -> 0.0.0.0:33099\n3000/tcp -> [::]:33099\n')"
 check "no published port fails the boot" "1" "$(step 'Boot the dev stack' 200 '')"
+check "no running container is said to be the reason" "1 ::error::no running container publishes 33099" \
+  "$(FAKE_APP='' step 'Boot the dev stack' 200 '') $(grep '^::error::' "$WORK/said")"
 check "a ready stack passes" "0" "$(step 'Wait for readyz' 200 '')"
 check "ZAP gets the stack's own page and network" "0 https://localhost:3000/status container:abc123" \
   "$(step Scan 200 '') $(after -t) $(after --network)"

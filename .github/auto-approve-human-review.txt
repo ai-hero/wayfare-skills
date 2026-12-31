@@ -28,6 +28,9 @@ scripts/hero-lib.sh
 scripts/fleet-setup.py
 scripts/audit.py
 
+# The ZAP image every repo's weekly scan runs, taken from main.
+pins/*
+
 # CI and the commands it runs: a PR that skips or empties its own test job
 # would otherwise satisfy the CI gate with its own edit.
 .github/workflows/*

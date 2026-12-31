@@ -1,8 +1,8 @@
 # AGENTS.md
 
 This repo is **wayfare**, the A.I. Hero plugin: the skills agents invoke, the
-assets they install into other repos, and the one workflow the whole fleet
-executes. It ships no product and has no build. The checkout is
+assets they install into other repos, and the two workflows other repos execute
+in place. It ships no product and has no build. The checkout is
 `~/.claude/plugins/wayfare-skills`, which is the default path in every skill's
 `WAYFARE_ROOT` line.
 
@@ -47,7 +47,7 @@ not the logic and must stay small.
 `ls` shows it. The two non-obvious facts: `assets/` is installed **into** other
 repos, except `assets/compliance/` and `assets/security-audit/`, which are read
 in place. And `pr-check.yaml` is this repo's own gate while `auto-approve.yaml`
-is the fleet's.
+and `zap-baseline.yaml` run in other repos.
 
 ## Conventions
 

@@ -1,0 +1,180 @@
+name: ZAP Baseline (reusable)
+
+# Fleet repos call this at @main, so a merge here reaches every one of them at
+# their next weekly run.
+#
+# It scans only the stack this job boots, so the target host is written here
+# and is not an input. Never make it one: the spider is unsolicited traffic,
+# and against a deployed host it reaches real data.
+#
+# A finding does not fail the run; it is in the report artifact. A scan that
+# could not run does fail. To gate on findings, first give the repos a way to
+# commit a ZAP rules file that ignores the accepted warnings, then drop -I.
+
+on:
+  workflow_call:
+    inputs:
+      start-path:
+        description: >-
+          Where the spider starts: a page that answers 200 to a signed-out
+          visitor. The default is the template's public status page.
+        type: string
+        default: /status
+      env-file:
+        description: >-
+          A dotenv file docker-compose.dev.yaml refuses to start without. It is
+          created empty when the checkout has none.
+        type: string
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: zap-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zap-baseline:
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # One stack per runner, so no family port to respect.
+      HOST_PORT: "33099"
+      # Dummies: some Go services refuse to start without both, and the scan
+      # never signs in.
+      AUTH_CLIENT_ID: ci-zap-baseline-dummy
+      AUTH_RESOURCE_URL: https://localhost:33099
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # job.workflow_sha is this file's own commit; github.workflow_sha would be
+      # the caller's.
+      - name: Checkout the ZAP pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ai-hero/wayfare-skills
+          ref: ${{ job.workflow_sha }}
+          path: .zap-pin
+          sparse-checkout: pins/zap
+          persist-credentials: false
+
+      # Before the boot, and never moved after it: some stacks mount the whole
+      # checkout, so the app's own dependencies could rewrite the pin.
+      - name: Prepare
+        id: prepare
+        env:
+          START_PATH: ${{ inputs.start-path }}
+          ENV_FILE: ${{ inputs.env-file }}
+        run: |
+          set -euo pipefail
+          image=$(sed -n 's/^FROM //p' .zap-pin/pins/zap/Dockerfile)
+          [[ "$image" =~ ^ghcr\.io/zaproxy/zaproxy:[0-9.]+@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::pins/zap/Dockerfile has no digest-pinned ZAP image"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          cp .zap-pin/pins/zap/hooks.py "$RUNNER_TEMP/zap-hooks.py"
+          rm -rf .zap-pin
+
+          [[ "$START_PATH" =~ ^/[A-Za-z0-9/_-]*$ ]] \
+            || { echo "::error::start-path must be a plain path such as /status"; exit 1; }
+          if [ -n "$ENV_FILE" ]; then
+            [[ "$ENV_FILE" =~ ^\.env(\.[a-z0-9-]+)*$ ]] \
+              || { echo "::error::env-file must be a dotenv file at the repo root"; exit 1; }
+            [ -e "$ENV_FILE" ] || : > "$ENV_FILE"
+          fi
+
+          # Random, because a compose file may refuse to start without one.
+          echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      # The dev images, their build cache and the ZAP image fill the runner's
+      # disk, and a full disk kills the job with no log.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # The readiness curl and ZAP join the app container's own network, not the
+      # published port: Nitro's dev server answers 403 to every client but
+      # loopback, and a request through the port arrives from Docker's gateway.
+      - name: Boot the dev stack
+        run: |
+          set -euo pipefail
+          mkdir -p .data/db .data/tls
+          # The containers write to the checkout as uid 1000; the runner is 1001.
+          chmod -R a+rwX .
+          docker compose -f docker-compose.dev.yaml up --build -d --renew-anon-volumes
+          app=$(docker ps -q --filter "publish=$HOST_PORT")
+          port=$(docker port "$app" | sed -n "s|/tcp -> .*:$HOST_PORT\$||p" | sort -u)
+          [[ "$port" =~ ^[0-9]+$ ]] || { echo "::error::no running container publishes $HOST_PORT"; exit 1; }
+          echo "APP_CONTAINER=$app" >> "$GITHUB_ENV"
+          echo "APP_ORIGIN=https://localhost:$port" >> "$GITHUB_ENV"
+
+      - name: Wait for /readyz
+        env:
+          IMAGE: ${{ steps.prepare.outputs.image }}
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 60); do
+            code=$(docker run --rm --network "container:$APP_CONTAINER" "$IMAGE" \
+              curl -sk -m 5 -o /dev/null -w '%{http_code}' "$APP_ORIGIN/readyz" 2>/dev/null || true)
+            if [ "$code" = "200" ]; then
+              echo "ready after $i tries"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::/readyz answered ${code:-nothing}, not 200"
+          exit 1
+
+      - name: Scan
+        env:
+          IMAGE: ${{ steps.prepare.outputs.image }}
+          START_PATH: ${{ inputs.start-path }}
+          # ZAP can follow a redirect to any host, and these apps redirect a
+          # signed-out visitor to the real sign-in service. So its requests go to
+          # a proxy that does not exist, except to localhost and the hosts it
+          # installs its scan rules from.
+          ZAP_OPTIONS: >-
+            -config network.connection.httpProxy.enabled=true
+            -config network.connection.httpProxy.host=127.0.0.1
+            -config network.connection.httpProxy.port=9
+            -config network.connection.httpProxy.exclusions.exclusion(0).enabled=true
+            -config network.connection.httpProxy.exclusions.exclusion(0).host=^(localhost|([a-z0-9-]+[.])*(zaproxy[.]org|github[.]com|githubusercontent[.]com))$
+        run: |
+          set -euo pipefail
+          # The scan passes with nothing to read when the start page redirects.
+          code=$(docker run --rm --network "container:$APP_CONTAINER" "$IMAGE" \
+            curl -sk -m 60 -o /dev/null -w '%{http_code}' "$APP_ORIGIN$START_PATH" || true)
+          [ "$code" = "200" ] || { echo "::error::$START_PATH answered $code, not 200; set start-path to a public page"; exit 1; }
+          # --autooff, because the automation framework also requests / with
+          # redirects followed, and then fails the run when the guard blocks it.
+          # The image's zap user is not the runner's user and must write here.
+          mkdir -m 777 zap-report
+          docker run --rm --network "container:$APP_CONTAINER" \
+            -v "$PWD/zap-report:/zap/wrk:rw" -v "$RUNNER_TEMP/zap-hooks.py:/hooks.py:ro" \
+            -e START_PAGE="$APP_ORIGIN$START_PATH" "$IMAGE" \
+            zap-baseline.py -t "$APP_ORIGIN$START_PATH" -I -m 5 --autooff --hook=/hooks.py -z "$ZAP_OPTIONS" \
+            -J report.json -w report.md -r report.html
+
+      - name: Show the stack's logs
+        if: failure()
+        run: docker compose -f docker-compose.dev.yaml logs --tail 50
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zap-baseline-report
+          path: zap-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Tear down the dev stack
+        if: always()
+        run: |
+          df -h /
+          docker compose -f docker-compose.dev.yaml down -v

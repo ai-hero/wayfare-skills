@@ -20,6 +20,15 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
+  # pins/zap holds the image zap-baseline.yaml runs in every app. Nothing here
+  # builds it, and without this entry no ZAP release ever reaches the scan.
+  - package-ecosystem: docker
+    directory: /pins/zap
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 1  # nosemgrep: package_managers.dependabot.dependabot-missing-cooldown.dependabot-missing-cooldown
+
   # The publishing venv renders manuscript HTML through WeasyPrint and parses
   # PDFs with PyMuPDF. Dependabot watches only the ecosystems listed here, so
   # without this entry no alert or PR ever reaches those pins.

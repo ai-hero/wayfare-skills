@@ -696,6 +696,8 @@ scripts/hero-lib.sh|sourced by the Stop hook
 scripts/fleet-setup.py|run by the SessionStart hook
 scripts/audit.py|loaded by fleet-setup.py
 .github/workflows/pr-check.yaml|this repo's CI
+.github/workflows/zap-baseline.yaml|the scan every app runs
+pins/zap/Dockerfile|the image that scan runs
 Justfile|the commands CI runs
 scripts/run-tests.sh|the loop that runs every suite
 .claude-plugin/plugin.json|the Claude Code manifest

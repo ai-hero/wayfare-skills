@@ -100,14 +100,18 @@ case "$*" in
   ps*) echo "${FAKE_APP-abc123}" ;;
   "port ") exit 1 ;;
   port*) printf '%b' "$FAKE_PORTS" ;;
-  *zap-baseline.py*) printf '%s\n' "$@" > "$ARGV" ;;
+  *zap-baseline.py*)
+    printf '%s\n' "$@" > "$ARGV"
+    echo run >> "$ARGV.runs"
+    [ "$(wc -l < "$ARGV.runs")" -gt "${FAKE_ZAP_FAILS:-0}" ] || exit 3
+    ;;
   *" curl "*) echo "$FAKE_CODE" ;;
 esac
 EOF
 chmod +x "$WORK/bin/docker"
 
 step() { # STEP CODE PORTS -> rc
-  rm -rf "$WORK/repo" "$WORK/argv"
+  rm -rf "$WORK/repo" "$WORK/argv" "$WORK/argv.runs"
   mkdir "$WORK/repo"
   : > "$WORK/env"
   (cd "$WORK/repo" && PATH="$WORK/bin:$PATH" FAKE_CODE="$2" FAKE_PORTS="$3" ARGV="$WORK/argv" \
@@ -134,6 +138,12 @@ check "the crawl starts at the start page" "https://localhost:3000/status" \
 import runpy, sys
 print(runpy.run_path(sys.argv[1])["zap_spider"](None, "https://localhost:3000/")[1])' "$ROOT/pins/zap/hooks.py")"
 check "ZAP is given the host guard" "-config guard" "$(after -z)"
+check "a scan that works runs once" "0 1" "$(step Scan 200 '') $(grep -c run "$WORK/argv.runs")"
+check "ZAP is started again when it fails" "0 3" \
+  "$(FAKE_ZAP_FAILS=2 step Scan 200 '') $(grep -c run "$WORK/argv.runs")"
+check "ZAP failing three times fails the run" "1 3 ::error::ZAP failed three times" \
+  "$(FAKE_ZAP_FAILS=9 step Scan 200 '') $(grep -c run "$WORK/argv.runs") $(grep '^::error::' "$WORK/said")"
+check "a ZAP that never starts is given up on in minutes" "3" "$(after -T)"
 check "a start page that redirects never reaches ZAP" "1 " "$(step Scan 307 '') $(after -t)"
 check "a start page that errors never reaches ZAP" "1 " "$(step Scan 500 '') $(after -t)"
 

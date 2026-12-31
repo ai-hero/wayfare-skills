@@ -3459,6 +3459,18 @@ class RuleNotSpelling(unittest.TestCase):
         r = self.repo({"mise.toml": "[tools]\n", "mise.lock": "", "README.md": "# x\n"})
         self.assertEqual(self.verdict("PLACE-04", r)[0], audit.PASS)
 
+    def test_place04_reference_stack_and_ui_tool_configs_at_root(self):
+        files = ("REFERENCE_STACK.md", "doctor.config.ts", "eslint-suppressions.json", "eslint.taste.config.d.mts")
+        r = self.repo({f: "x\n" for f in files})
+        self.assertEqual(self.verdict("PLACE-04", r), (audit.PASS, "root is clean"))
+
+    def test_place04_near_misses_of_the_ui_tool_configs_fail(self):
+        for f in ("REFERENCE_STACK-old.md", "doctor.notes.md", "eslint-report.json", "eslint-junk.mts"):
+            with self.subTest(file=f):
+                r = self.repo({f: "x\n"})
+                self.assertEqual(self.verdict("PLACE-04", r), (audit.FAIL, f))
+                shutil.rmtree(r)
+
     # published-files: PLACE-04 and REL-01
     PUBLISHED = "# HERO\n\n## Repository\n- default-branch: main\n- published-files: {}\n"
     CHANGELOG_STYLE = "# Registry changes\n\n## 2026-10-19\n- the token endpoint moved\n"

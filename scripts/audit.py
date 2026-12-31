@@ -2227,12 +2227,14 @@ _ROOT_OK = re.compile(
     # earlier version of this pattern anchored on the stem only, so README.md
     # never matched ^README$ and the check flagged every file it exists to
     # permit.
-    r"(README|CLAUDE|AGENTS|HERO|DESIGN|CONTROLS|CHECKS|CONSISTENCY|CONTRIBUTING|SECURITY|CHANGELOG|LICENSE)"
+    r"(README|CLAUDE|AGENTS|HERO|DESIGN|REFERENCE_STACK|CONTROLS|CHECKS|CONSISTENCY|CONTRIBUTING|SECURITY|CHANGELOG|LICENSE)"
     r"(\.(md|yaml|yml|txt))?"
     # Harness + build files.
     r"|Justfile|Dockerfile.*|docker-compose.*|go\.work.*|go\.(mod|sum)|dev\.sh|supervisor\.mjs"
     r"|package(-lock)?\.json|tsconfig.*\.json|components\.json|registry\.json"
     r"|vite\.config\.ts|playwright\.config\.ts|eslint.*\.(js|mjs|ts)|firebase\.json"
+    # A UI at the repo root: ESLint reads its suppressions and react-doctor its config beside package.json.
+    r"|eslint-suppressions\.json|eslint\.taste\.config\.d\.mts|doctor\.config\.ts"
     r"|uv\.lock|pyproject\.toml|terraform\.auto\.tfvars\.example|.*\.code-workspace"
     # mise reads mise.toml from the project root and writes mise.lock beside it, so a repo that
     # pins its tools with mise cannot move either under docs/.

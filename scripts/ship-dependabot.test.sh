@@ -282,10 +282,17 @@ assert verdict(OLD, []) == "PASS"
 assert verdict(FRESH, []) == "HOLD", "a young version update waits"
 assert verdict(FRESH, [alert]) == "PASS", "closing an alert has no wait"
 b.npm = lambda *a: ([], b.ts(OLD))
-assert b.judge(("npm", L, "a", "4.0.0", "4.0.0-next.3", "x", False), [])["hold"], "a version moved to its own prerelease"
-assert b.judge(("npm", L, "a", "4.0.0-next.3", "4.0.0-next.2", "x", False), [])["hold"], "an order nobody can read"
-assert b.judge(("npm", L, "a", "4.0.0-beta.2", "4.0.0-beta.3", "x", False), [])["hold"] == []
-assert b.judge(("npm", L, "a", "4.0.0-next.3", "4.0.0", "x", False), [])["hold"] == []
+for old, new, down in (
+    ("4.0.0", "4.0.0-next.3", True),
+    ("1.0.0", "1.0.0-1", True),
+    ("4.0.0-next.3", "4.0.0-next.2", True),
+    ("4.0.0-next.9", "4.0.0-next.10", False),
+    ("4.0.0-beta.2", "4.0.0-rc.1", False),
+    ("4.0.0-next.3", "4.0.0", False),
+    ("4.0.0", "4.1.0-next.1", False),
+):
+    held = b.judge(("npm", L, "a", old, new, "x", False), [])["hold"]
+    assert held == (["a downgrade"] if down else []), (old, new, held)
 
 ok = dict(n="a", o="1", v="2", hold=[], sev=None)
 assert b.report(1, "h", [ok], [], []) == "PASS"

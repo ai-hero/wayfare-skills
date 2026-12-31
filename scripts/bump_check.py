@@ -367,14 +367,17 @@ def low(a, b):
         return bool(x and y) and V(x[1]) < V(y[1])
 
 
-def unordered(o, v):
-    """Whether v is a prerelease of o's own version that low() cannot place."""
+def prerelease_down(o, v):
+    """Whether npm orders v, a prerelease of o's own version, below o."""
+
+    # Python's version rules cannot read next.3, and read 1.0.0-1 as above 1.0.0.
+    def key(x):
+        parts = x.split("+")[0].partition("-")[2].split(".")
+        return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts]
+
     if "-" not in v or v.split("-")[0] != o.split("-")[0]:
         return False
-    try:
-        return V(v) < V(o)
-    except ValueError:
-        return True
+    return "-" not in o or key(v) < key(o)
 
 
 def newest(versions):
@@ -804,10 +807,9 @@ def judge(job, alerts):
                 else:
                     found, t = tagpub("/".join(n.split("/")[:2]), otag, ntag, oid, nid, True)
             h += found
-            if low(v.split("@")[0], o.split("@")[0]) and not added:
+            down = low(v.split("@")[0], o.split("@")[0]) or (eco == "npm" and prerelease_down(o, v))
+            if down and not added:
                 h.append("a downgrade")
-            if eco == "npm" and not added and unordered(o, v):
-                h.append(f"cannot tell that {v} is above {o}")
             if not sev and t is None and not found:
                 h.append("age cannot be read")
             elif not sev and t and not age_ok(t):

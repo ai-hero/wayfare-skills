@@ -4024,6 +4024,16 @@ func (h *Handler) probe(ctx context.Context, c Check) (res checkResult) {
         st, detail = self.go(self.GO.replace(self.GO_FAILED, ""), **{"lib/health/health_test.go": test})
         self.assertEqual(st, audit.FAIL, detail)
 
+    def test_a_log_in_a_sibling_file_counts(self):
+        """The sibling names the handler without its route's slash."""
+        log = (
+            "package health\n\nfunc (h *Handler) failed(err error) {\n"
+            + self.GO_FAILED.replace("health probe", "readyz: probe")
+            + "}\n"
+        )
+        st, detail = self.go(self.GO.replace(self.GO_FAILED, "\t\th.failed(err)\n"), **{"lib/health/log.go": log})
+        self.assertEqual(st, audit.PASS, detail)
+
     def test_a_log_in_another_package(self):
         """It never makes a pass; a handler with no log of its own may lean on it."""
         other = {"lib/store/migrate.go": 'package store\n\nfunc m() { slog.Error("stuck; /readyz reports it") }\n'}

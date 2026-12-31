@@ -3150,7 +3150,7 @@ def _js_misses(code, failed):
 @check("HLT-04")
 def _(r):
     if has_go(r):
-        _rc, out = sh(r, "git grep -lI -E '/readyz|health probe' -- '*.go' ':(exclude)*_test.go'")
+        _rc, out = sh(r, "git grep -lI -E 'readyz|health probe' -- '*.go' ':(exclude)*_test.go'")
         read = {f: _probe_logs((r / f).read_text(), r"readyz|health probe") for f in out.splitlines()}
         dirs = {pathlib.PurePath(f).parent for f, got in read.items() if _GO_READY.search(got[0])}
         # Only the handler's own package: auth's workspace migration logs an

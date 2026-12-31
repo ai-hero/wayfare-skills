@@ -154,11 +154,21 @@ jobs:
           # redirects followed, and then fails the run when the guard blocks it.
           # The image's zap user is not the runner's user and must write here.
           mkdir -m 777 zap-report
-          docker run --rm --network "container:$APP_CONTAINER" \
-            -v "$PWD/zap-report:/zap/wrk:rw" -v "$RUNNER_TEMP/zap-hooks.py:/hooks.py:ro" \
-            -e START_PAGE="$APP_ORIGIN$START_PATH" "$IMAGE" \
-            zap-baseline.py -t "$APP_ORIGIN$START_PATH" -I -m 5 --autooff --hook=/hooks.py -z "$ZAP_OPTIONS" \
-            -J report.json -w report.md -r report.html
+          # ZAP 2.17.1 opens its port, closes it and opens it again after updating
+          # its add-ons, and exits when the port is not free yet. No -P avoids
+          # that. -T, because the script otherwise waits ten minutes for it.
+          # -T also ends the wait for the passive scan, and says nothing about it:
+          # raise it before a scan takes three minutes.
+          for try in 1 2 3; do
+            docker run --rm --network "container:$APP_CONTAINER" \
+              -v "$PWD/zap-report:/zap/wrk:rw" -v "$RUNNER_TEMP/zap-hooks.py:/hooks.py:ro" \
+              -e START_PAGE="$APP_ORIGIN$START_PATH" "$IMAGE" \
+              zap-baseline.py -t "$APP_ORIGIN$START_PATH" -I -m 5 -T 3 --autooff --hook=/hooks.py -z "$ZAP_OPTIONS" \
+              -J report.json -w report.md -r report.html && exit 0
+            echo "::warning::ZAP failed on try $try of 3"
+          done
+          echo "::error::ZAP failed three times"
+          exit 1
 
       - name: Show the stack's logs
         if: failure()

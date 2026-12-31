@@ -139,6 +139,16 @@ for why, bad in {
     assert look(L, one, nm(a=bad)) == ([], 1, 0), why
 assert look(L, one, nm(a=entry("a", "1.0.0"), b__a=entry("a", "1.0.1")))[0] == [("a", "1.0.0", "1.0.1", True)]
 assert look(L, one, nm(a=entry("a", "1.0.0"), new=entry("new", "1.0.0")))[0] == [("new", None, "1.0.0", True)]
+pair = lambda x, y: nm(x__a=entry("a", x), y__a=entry("a", y))
+assert look(L, pair("1.0.0", "1.0.1"), pair("1.0.1", "1.0.1")) == ([("a", "1.0.0", "1.0.1", False)], 0, 0), "one copy catches up"
+NOTHING = ([], 0, 0)
+assert look(L, pair("1.0.0", "1.0.1"), pair("1.0.0", "1.0.0")) == NOTHING, "a copy moved down is not judged"
+assert look(L, pair("1.0.0", "2.0.0"), nm(a=entry("a", "1.0.0"))) == NOTHING, "copies collapsed to the older one"
+assert look(L, pair("1.0.0", "2.0.0"), pair("2.0.0", "1.0.0")) == NOTHING, "a hoist swap"
+d = b.Diff(L)
+b.npm_lock(d, pair("1.0.0", "1.0.1"), pair("1.0.1", "1.0.1"))
+assert d.jobs[0][5] == "sha512-1.0.1", "the hash goes to the registry check"
+assert look(L, nm(a=entry("a", "1.0.0"), b=entry("b", "1.0.1")), nm(a={**entry("b", "1.0.1"), "name": "b"}, b=entry("b", "1.0.1"))) == NOTHING, "another package under this name"
 host = entry("h", "1.0.0", bundleDependencies=["a"])
 inner = {"version": "1.0.1", "inBundle": True}
 assert look(L, nm(h=host, h__a={**inner, "version": "1.0.0"}), nm(h=host, h__a=inner)) == ([("a", "1.0.0", "1.0.1", False)], 0, 0)
@@ -189,6 +199,14 @@ assert look("pyproject.toml", pj("p>=1"), pj("p>=2")) == ([], 0, 0)
 assert look("pyproject.toml", pj("p>=1"), pj("evil>=2"))[1] == 1
 assert look("pyproject.toml", pj("p>=1"), pj("p @ https://evil.test/p.whl"))[1] == 1
 assert look("pyproject.toml", pj("p>=1"), pj("p>=1", 0))[1] == 1, "a number that is no version"
+
+# A hoist swap accounts for no override: the copy that moved up is not an update.
+lo, m = b.Diff(L), b.Diff(M)
+b.npm_lock(lo, pair("1.0.0", "2.0.0"), pair("2.0.0", "1.0.0"))
+b.npm_manifest(m, man(overrides={"a": "2.0.0"}), man(overrides={"a": "1.0.0"}))
+m.specs = None
+b.reflected([lo, m], "HEAD")
+assert any("override of a" in h for h in m.hold), m.hold
 
 # reflected(): a manifest change needs its lockfile.
 def manifest(path, lockfile, deps):
@@ -252,6 +270,29 @@ assert b.tagpub("o/a", "v1", "v2", S[0], S[1], True)[0] == []
 assert b.tagpub("o/a", "v1", "v2", S[0], S[2], True)[0], "a commit the tag does not name"
 b.gh = lambda path: None if "/releases/" in path else {"sha": S[1], "commit": {"verification": {"verified": True}}}
 assert b.tagpub("o/a", "v1", "v2", S[0], S[1])[0], "two unknown signers do not match"
+
+# An update of one npm entry, judged and reported.
+def verdict(when, alerts):
+    b.npm, b.mal = (lambda *a: ([], b.ts(when))), lambda *a: []
+    row = b.judge(("npm", L, "semver", "6.3.1", "6.3.2", "sha512-6.3.2", False), alerts)
+    return b.report(1, "h", [row], [], [])
+
+
+assert verdict(OLD, []) == "PASS"
+assert verdict(FRESH, []) == "HOLD", "a young version update waits"
+assert verdict(FRESH, [alert]) == "PASS", "closing an alert has no wait"
+b.npm = lambda *a: ([], b.ts(OLD))
+for old, new, down in (
+    ("4.0.0", "4.0.0-next.3", True),
+    ("1.0.0", "1.0.0-1", True),
+    ("4.0.0-next.3", "4.0.0-next.2", True),
+    ("4.0.0-next.9", "4.0.0-next.10", False),
+    ("4.0.0-beta.2", "4.0.0-rc.1", False),
+    ("4.0.0-next.3", "4.0.0", False),
+    ("4.0.0", "4.1.0-next.1", False),
+):
+    held = b.judge(("npm", L, "a", old, new, "x", False), [])["hold"]
+    assert held == (["a downgrade"] if down else []), (old, new, held)
 
 ok = dict(n="a", o="1", v="2", hold=[], sev=None)
 assert b.report(1, "h", [ok], [], []) == "PASS"

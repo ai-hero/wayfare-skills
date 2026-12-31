@@ -367,6 +367,19 @@ def low(a, b):
         return bool(x and y) and V(x[1]) < V(y[1])
 
 
+def prerelease_down(o, v):
+    """Whether npm orders v, a prerelease of o's own version, below o."""
+
+    # Python's version rules cannot read next.3, and read 1.0.0-1 as above 1.0.0.
+    def key(x):
+        parts = x.split("+")[0].partition("-")[2].split(".")
+        return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts]
+
+    if "-" not in v or v.split("-")[0] != o.split("-")[0]:
+        return False
+    return "-" not in o or key(v) < key(o)
+
+
 def newest(versions):
     def key(v):
         try:
@@ -435,6 +448,11 @@ def npm_lock(d, old, new):
     for k, e in old.items():
         if "node_modules/" in k and e.get("version"):
             copies.setdefault(e.get("name") or k.split("node_modules/")[-1], []).append(e)
+    left = {}
+    for k, e in new.items():
+        if "node_modules/" in k:
+            at = (e.get("name") or k.split("node_modules/")[-1], e.get("version"))
+            left[at] = left.get(at, 0) + 1
     pinned = ("name", "version", "resolved", "integrity", "link", "inBundle")
     for k, e in new.items():
         was = old.get(k)
@@ -466,10 +484,21 @@ def npm_lock(d, old, new):
         if not version or e.get("link") or not (bundled or (e.get("resolved") == tarball and e.get("integrity"))):
             d.hold.append(f"{name}: not a plain npm registry entry")
             continue
+        replaced = was and was.get("version") and (was.get("name") or k.split("node_modules/")[-1]) == name
         same = [c for c in copies.get(name, []) if c["version"] == version]
         if same:
             known = {c["integrity"] for c in same if c.get("integrity")}
-            if bundled or e.get("integrity") in known:
+            if bundled:
+                continue
+            if e.get("integrity") in known:
+                # npm swaps which copy it hoists, so one entry can move up with no
+                # update at all. Judged, that swap would account for a lowered
+                # override in reflected(). An update leaves fewer old copies.
+                fewer = replaced and left.get((name, was["version"]), 0) < sum(
+                    c["version"] == was["version"] for c in copies[name]
+                )
+                if fewer and not low(version, was["version"]):
+                    d.package("npm", name, was["version"], version, e["integrity"])
                 continue
             if known:
                 d.hold.append(f"{name}@{version}: integrity changed at the same version")
@@ -479,7 +508,6 @@ def npm_lock(d, old, new):
             continue
         if e.get("hasInstallScript") and not any(c.get("hasInstallScript") for c in copies.get(name, [])):
             d.hold.append(f"{name}: hasInstallScript added")
-        replaced = was and was.get("version") and (was.get("name") or k.split("node_modules/")[-1]) == name
         prev = was["version"] if replaced else newest([c["version"] for c in copies[name]]) if name in copies else None
         d.package("npm", name, prev, version, e.get("integrity"), added=not replaced)
 
@@ -779,7 +807,8 @@ def judge(job, alerts):
                 else:
                     found, t = tagpub("/".join(n.split("/")[:2]), otag, ntag, oid, nid, True)
             h += found
-            if low(v.split("@")[0], o.split("@")[0]) and not added:
+            down = low(v.split("@")[0], o.split("@")[0]) or (eco == "npm" and prerelease_down(o, v))
+            if down and not added:
                 h.append("a downgrade")
             if not sev and t is None and not found:
                 h.append("age cannot be read")

@@ -34,8 +34,21 @@ selects, at the same time.
 
 A person who asks for this skill has authorized, for each PR that passes every
 step, the push, the approval request, the merge and the deploy the merge starts.
-If an agent started the run, show the list from Step 1 and ask once before the
-first merge.
+
+**An agent that starts the run itself has the same authority, as a standing
+rule, for a PR that meets all of these:**
+
+- Step 1 says `PASS` for its final head.
+- The review has no finding, and CI is green.
+- Its only change since Dependabot wrote it is a rebase with no conflict. A
+  conflict you resolved, a lockfile you rebuilt, or a commit of your own makes
+  it a PR you had to fix.
+
+Do not ask before that merge. Name the PR in the report. Every other PR goes to
+a person, as one list with one question, or in a headless run as
+`stop: awaiting-human` with that list. A `STOP` is never on the list and is
+never merged, whatever the answer. The rule never widens a goal's permissions
+line, and never overrides a person who said not to merge.
 
 ### Step 1: check every PR at once
 
@@ -128,9 +141,8 @@ post a review that you did not do.
 
 ### Step 4: ship
 
-From the worktree, run `wayfare:wayfare-ship-pr` on the PR. If a person asked
-for this skill, or answered yes in Step 0, pass this line with it, naming the
-head that Step 1 judged:
+From the worktree, run `wayfare:wayfare-ship-pr` on the PR. If Step 0 authorizes
+the merge, pass this line with it, naming the head that Step 1 judged:
 
 ```text
 gates pre-authorized in-session for Dependabot PR 101 at SHA: auto-approve, merge

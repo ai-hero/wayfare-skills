@@ -144,7 +144,10 @@ assert look(L, pair("1.0.0", "1.0.1"), pair("1.0.1", "1.0.1")) == ([("a", "1.0.0
 NOTHING = ([], 0, 0)
 assert look(L, pair("1.0.0", "1.0.1"), pair("1.0.0", "1.0.0")) == NOTHING, "a copy moved down is not judged"
 assert look(L, pair("1.0.0", "2.0.0"), nm(a=entry("a", "1.0.0"))) == NOTHING, "copies collapsed to the older one"
-assert look(L, nm(a=entry("a", "2.0.0"), b__a=entry("a", "1.0.0")), nm(a=entry("a", "1.0.0"), b__a=entry("a", "2.0.0")))[1:] == (0, 0), "a hoist swap"
+assert look(L, pair("1.0.0", "2.0.0"), pair("2.0.0", "1.0.0")) == NOTHING, "a hoist swap"
+d = b.Diff(L)
+b.npm_lock(d, pair("1.0.0", "1.0.1"), pair("1.0.1", "1.0.1"))
+assert d.jobs[0][5] == "sha512-1.0.1", "the hash goes to the registry check"
 assert look(L, nm(a=entry("a", "1.0.0"), b=entry("b", "1.0.1")), nm(a={**entry("b", "1.0.1"), "name": "b"}, b=entry("b", "1.0.1"))) == NOTHING, "another package under this name"
 host = entry("h", "1.0.0", bundleDependencies=["a"])
 inner = {"version": "1.0.1", "inBundle": True}
@@ -196,6 +199,14 @@ assert look("pyproject.toml", pj("p>=1"), pj("p>=2")) == ([], 0, 0)
 assert look("pyproject.toml", pj("p>=1"), pj("evil>=2"))[1] == 1
 assert look("pyproject.toml", pj("p>=1"), pj("p @ https://evil.test/p.whl"))[1] == 1
 assert look("pyproject.toml", pj("p>=1"), pj("p>=1", 0))[1] == 1, "a number that is no version"
+
+# A hoist swap accounts for no override: the copy that moved up is not an update.
+lo, m = b.Diff(L), b.Diff(M)
+b.npm_lock(lo, pair("1.0.0", "2.0.0"), pair("2.0.0", "1.0.0"))
+b.npm_manifest(m, man(overrides={"a": "2.0.0"}), man(overrides={"a": "1.0.0"}))
+m.specs = None
+b.reflected([lo, m], "HEAD")
+assert any("override of a" in h for h in m.hold), m.hold
 
 # reflected(): a manifest change needs its lockfile.
 def manifest(path, lockfile, deps):
@@ -271,7 +282,9 @@ assert verdict(OLD, []) == "PASS"
 assert verdict(FRESH, []) == "HOLD", "a young version update waits"
 assert verdict(FRESH, [alert]) == "PASS", "closing an alert has no wait"
 b.npm = lambda *a: ([], b.ts(OLD))
-assert b.judge(("npm", L, "a", "4.0.0", "4.0.0-next.3", "x", False), [])["hold"] == ["a downgrade"]
+assert b.judge(("npm", L, "a", "4.0.0", "4.0.0-next.3", "x", False), [])["hold"], "a version moved to its own prerelease"
+assert b.judge(("npm", L, "a", "4.0.0-next.3", "4.0.0-next.2", "x", False), [])["hold"], "an order nobody can read"
+assert b.judge(("npm", L, "a", "4.0.0-beta.2", "4.0.0-beta.3", "x", False), [])["hold"] == []
 assert b.judge(("npm", L, "a", "4.0.0-next.3", "4.0.0", "x", False), [])["hold"] == []
 
 ok = dict(n="a", o="1", v="2", hold=[], sev=None)

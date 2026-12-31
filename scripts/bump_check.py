@@ -367,6 +367,16 @@ def low(a, b):
         return bool(x and y) and V(x[1]) < V(y[1])
 
 
+def unordered(o, v):
+    """Whether v is a prerelease of o's own version that low() cannot place."""
+    if "-" not in v or v.split("-")[0] != o.split("-")[0]:
+        return False
+    try:
+        return V(v) < V(o)
+    except ValueError:
+        return True
+
+
 def newest(versions):
     def key(v):
         try:
@@ -435,6 +445,11 @@ def npm_lock(d, old, new):
     for k, e in old.items():
         if "node_modules/" in k and e.get("version"):
             copies.setdefault(e.get("name") or k.split("node_modules/")[-1], []).append(e)
+    left = {}
+    for k, e in new.items():
+        if "node_modules/" in k:
+            at = (e.get("name") or k.split("node_modules/")[-1], e.get("version"))
+            left[at] = left.get(at, 0) + 1
     pinned = ("name", "version", "resolved", "integrity", "link", "inBundle")
     for k, e in new.items():
         was = old.get(k)
@@ -473,10 +488,13 @@ def npm_lock(d, old, new):
             if bundled:
                 continue
             if e.get("integrity") in known:
-                # Only a move up is judged. Judging every re-placed copy would let
-                # a lowered override count as accounted for in reflected(), and
-                # would hold a PR because npm swapped which copy it hoists.
-                if replaced and version != was["version"] and not low(version, was["version"]):
+                # npm swaps which copy it hoists, so one entry can move up with no
+                # update at all. Judged, that swap would account for a lowered
+                # override in reflected(). An update leaves fewer old copies.
+                fewer = replaced and left.get((name, was["version"]), 0) < sum(
+                    c["version"] == was["version"] for c in copies[name]
+                )
+                if fewer and not low(version, was["version"]):
                     d.package("npm", name, was["version"], version, e["integrity"])
                 continue
             if known:
@@ -786,10 +804,10 @@ def judge(job, alerts):
                 else:
                     found, t = tagpub("/".join(n.split("/")[:2]), otag, ntag, oid, nid, True)
             h += found
-            # low() reads only the leading numbers of an npm prerelease.
-            down = low(v.split("@")[0], o.split("@")[0]) or (eco == "npm" and v.startswith(f"{o}-"))
-            if down and not added:
+            if low(v.split("@")[0], o.split("@")[0]) and not added:
                 h.append("a downgrade")
+            if eco == "npm" and not added and unordered(o, v):
+                h.append(f"cannot tell that {v} is above {o}")
             if not sev and t is None and not found:
                 h.append("age cannot be read")
             elif not sev and t and not age_ok(t):

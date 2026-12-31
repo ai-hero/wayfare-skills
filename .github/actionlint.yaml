@@ -1,0 +1,10 @@
+# actionlint knows only GitHub's own labels and fails any other.
+self-hosted-runner:
+  labels:
+    - blacksmith-2vcpu-ubuntu-2604
+paths:
+  .github/workflows/zap-baseline.yaml:
+    ignore:
+      # A real property that actionlint 1.7.12 does not know yet:
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context
+      - property "workflow_sha" is not defined

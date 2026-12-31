@@ -170,6 +170,14 @@ print(','.join(sorted(k for k in ep if k not in cp)) or 'none')
 ")
 check "contract: caller grants every scope the callee declares" "none" "$missing_perms"
 
+# Pinned by name because the check above cannot see it: the caller has to grant
+# this BEFORE the callee declares it, and it compares names, not levels.
+id_token=$(yaml_py -c "
+import yaml
+print((list(yaml.safe_load(open('$SOURCE'))['jobs'].values())[0].get('permissions') or {}).get('id-token'))
+")
+check "contract: caller grants id-token: write" "write" "$id_token"
+
 # The fleet's register fails a workflow whose top level grants anything; the
 # job block above is the whole grant, so `contents: read` here is unused.
 top_perms=$(yaml_py -c "

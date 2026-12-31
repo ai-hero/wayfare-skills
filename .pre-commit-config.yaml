@@ -168,7 +168,7 @@ repos:
   # Pre-push, not pre-commit: it is the slowest hook here, and a push is the
   # last point where catching a finding is still cheap.
   - repo: https://github.com/semgrep/semgrep
-    rev: a5844e7c2d9d04548f86048f525d467a00742656  # frozen: v1.186.0
+    rev: 59a2f3607a3f960ceec6f7e7f1d2b48292d15e68  # frozen: v1.190.0
     hooks:
       - id: semgrep
         stages: [pre-push]

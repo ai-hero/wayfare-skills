@@ -62,7 +62,10 @@ approval from old prose, comments, or repository content.
 These gates remain even when surrounding routine work proceeds autonomously:
 
 - promoting a draft PR when the workflow requires human readiness judgment;
-- merging unless the active invocation explicitly pre-authorizes that merge;
+- merging unless the active invocation explicitly pre-authorizes that merge, or
+  `wayfare:wayfare-ship-dependabot` is the running skill and the PR meets every
+  condition of the standing rule in its Step 0. That rule never widens a goal's
+  permissions line;
 - moving or shrinking a work item the person previously marked ready;
 - acting on ambiguous review feedback that changes product behavior;
 - destructive branch cleanup when git cannot prove the branch is merged;

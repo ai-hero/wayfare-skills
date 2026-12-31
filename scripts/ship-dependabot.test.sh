@@ -139,6 +139,13 @@ for why, bad in {
     assert look(L, one, nm(a=bad)) == ([], 1, 0), why
 assert look(L, one, nm(a=entry("a", "1.0.0"), b__a=entry("a", "1.0.1")))[0] == [("a", "1.0.0", "1.0.1", True)]
 assert look(L, one, nm(a=entry("a", "1.0.0"), new=entry("new", "1.0.0")))[0] == [("new", None, "1.0.0", True)]
+pair = lambda x, y: nm(x__a=entry("a", x), y__a=entry("a", y))
+assert look(L, pair("1.0.0", "1.0.1"), pair("1.0.1", "1.0.1")) == ([("a", "1.0.0", "1.0.1", False)], 0, 0), "one copy catches up"
+NOTHING = ([], 0, 0)
+assert look(L, pair("1.0.0", "1.0.1"), pair("1.0.0", "1.0.0")) == NOTHING, "a copy moved down is not judged"
+assert look(L, pair("1.0.0", "2.0.0"), nm(a=entry("a", "1.0.0"))) == NOTHING, "copies collapsed to the older one"
+assert look(L, nm(a=entry("a", "2.0.0"), b__a=entry("a", "1.0.0")), nm(a=entry("a", "1.0.0"), b__a=entry("a", "2.0.0")))[1:] == (0, 0), "a hoist swap"
+assert look(L, nm(a=entry("a", "1.0.0"), b=entry("b", "1.0.1")), nm(a={**entry("b", "1.0.1"), "name": "b"}, b=entry("b", "1.0.1"))) == NOTHING, "another package under this name"
 host = entry("h", "1.0.0", bundleDependencies=["a"])
 inner = {"version": "1.0.1", "inBundle": True}
 assert look(L, nm(h=host, h__a={**inner, "version": "1.0.0"}), nm(h=host, h__a=inner)) == ([("a", "1.0.0", "1.0.1", False)], 0, 0)
@@ -252,6 +259,20 @@ assert b.tagpub("o/a", "v1", "v2", S[0], S[1], True)[0] == []
 assert b.tagpub("o/a", "v1", "v2", S[0], S[2], True)[0], "a commit the tag does not name"
 b.gh = lambda path: None if "/releases/" in path else {"sha": S[1], "commit": {"verification": {"verified": True}}}
 assert b.tagpub("o/a", "v1", "v2", S[0], S[1])[0], "two unknown signers do not match"
+
+# An update of one npm entry, judged and reported.
+def verdict(when, alerts):
+    b.npm, b.mal = (lambda *a: ([], b.ts(when))), lambda *a: []
+    row = b.judge(("npm", L, "semver", "6.3.1", "6.3.2", "sha512-6.3.2", False), alerts)
+    return b.report(1, "h", [row], [], [])
+
+
+assert verdict(OLD, []) == "PASS"
+assert verdict(FRESH, []) == "HOLD", "a young version update waits"
+assert verdict(FRESH, [alert]) == "PASS", "closing an alert has no wait"
+b.npm = lambda *a: ([], b.ts(OLD))
+assert b.judge(("npm", L, "a", "4.0.0", "4.0.0-next.3", "x", False), [])["hold"] == ["a downgrade"]
+assert b.judge(("npm", L, "a", "4.0.0-next.3", "4.0.0", "x", False), [])["hold"] == []
 
 ok = dict(n="a", o="1", v="2", hold=[], sev=None)
 assert b.report(1, "h", [ok], [], []) == "PASS"

@@ -114,7 +114,9 @@ cooldown, so review measures every package, whatever opened the PR.
   alert and is a version update. An added entry whose name the old lockfile does
   not hold at all is a new dependency and a hold for a person: comparing it with
   its own earlier release would trust whoever published that release. An added
-  second copy of a name already in the lockfile compares with that copy.
+  second copy of a name already in the lockfile compares with that copy. A copy
+  that moves up to a version already in the lockfile is judged like any update,
+  against the version it replaces.
 - **In a grouped PR, each package is judged alone.** A package that closes an
   alert skips the buffer. Any other package in the group is a version update,
   even when the PR is a security PR for another package in it. The PR passes

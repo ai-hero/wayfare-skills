@@ -466,10 +466,18 @@ def npm_lock(d, old, new):
         if not version or e.get("link") or not (bundled or (e.get("resolved") == tarball and e.get("integrity"))):
             d.hold.append(f"{name}: not a plain npm registry entry")
             continue
+        replaced = was and was.get("version") and (was.get("name") or k.split("node_modules/")[-1]) == name
         same = [c for c in copies.get(name, []) if c["version"] == version]
         if same:
             known = {c["integrity"] for c in same if c.get("integrity")}
-            if bundled or e.get("integrity") in known:
+            if bundled:
+                continue
+            if e.get("integrity") in known:
+                # Only a move up is judged. Judging every re-placed copy would let
+                # a lowered override count as accounted for in reflected(), and
+                # would hold a PR because npm swapped which copy it hoists.
+                if replaced and version != was["version"] and not low(version, was["version"]):
+                    d.package("npm", name, was["version"], version, e["integrity"])
                 continue
             if known:
                 d.hold.append(f"{name}@{version}: integrity changed at the same version")
@@ -479,7 +487,6 @@ def npm_lock(d, old, new):
             continue
         if e.get("hasInstallScript") and not any(c.get("hasInstallScript") for c in copies.get(name, [])):
             d.hold.append(f"{name}: hasInstallScript added")
-        replaced = was and was.get("version") and (was.get("name") or k.split("node_modules/")[-1]) == name
         prev = was["version"] if replaced else newest([c["version"] for c in copies[name]]) if name in copies else None
         d.package("npm", name, prev, version, e.get("integrity"), added=not replaced)
 
@@ -779,7 +786,9 @@ def judge(job, alerts):
                 else:
                     found, t = tagpub("/".join(n.split("/")[:2]), otag, ntag, oid, nid, True)
             h += found
-            if low(v.split("@")[0], o.split("@")[0]) and not added:
+            # low() reads only the leading numbers of an npm prerelease.
+            down = low(v.split("@")[0], o.split("@")[0]) or (eco == "npm" and v.startswith(f"{o}-"))
+            if down and not added:
                 h.append("a downgrade")
             if not sev and t is None and not found:
                 h.append("age cannot be read")

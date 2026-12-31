@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -3918,6 +3919,220 @@ class HLT04(unittest.TestCase):
         for call in ('log.error("health: auth went down")', 'Sentry.logger.error("readyz: x")'):
             st, _ = self.run_on({"src/lib/server/health.ts": f'catch {{ status = "fail" }}\n{call}\n'})
             self.assertEqual(st, audit.FAIL, call)
+
+    # design-system's shape: the catch and the deadline race end in two places.
+    NODE = """async function probe(dep, signal) {
+  try {
+    await dep.ping(signal)
+    return { status: "ok" }
+  } catch (error) {
+    if (signal.aborted) return { status: "fail" }
+    log.error(`readyz: dependency ${dep.name} is unhealthy`, { error })
+    return { status: "fail" }
+  }
+}
+export async function readiness(deps, ms) {
+  const deadline = new Promise((resolve) => { setTimeout(resolve, ms) })
+  await Promise.race([Promise.all(deps.map(run)), deadline])
+  return deps.map((dep, i) => results[i] ?? unreported(dep, ms))
+}
+function unreported(dep, ms) {
+  log.error(
+    `readyz: dependency ${dep.name} did not answer within ${ms}ms`
+  )
+  return { status: "fail" }
+}
+"""
+    NODE_FAILED = "    log.error(`readyz: dependency ${dep.name} is unhealthy`, { error })\n"
+    NODE_TIMEOUT = "  log.error(\n    `readyz: dependency ${dep.name} did not answer within ${ms}ms`\n  )\n"
+
+    # hiro's shape: the probe's own function logs a failure, a panic and a cancel.
+    GO = """package health
+
+func New(checks ...Check) *Handler {
+	if len(checks) == 0 {
+		panic("health.New: /readyz with no checks cannot fail")
+	}
+	r.Get("/readyz", h.Ready)
+}
+
+func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
+	defer cancel()
+	go func() { done <- h.probe(ctx, c) }()
+	select {
+	case res = <-done:
+	case <-ctx.Done():
+		res = h.unreported(c)
+	}
+}
+
+func (h *Handler) unreported(c Check) checkResult {
+	slog.Error("health probe timed out", "dependency", c.Name)
+	return checkResult{Status: StatusFail}
+}
+
+func (h *Handler) probe(ctx context.Context, c Check) (res checkResult) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("health probe panicked", "panic", p)
+		}
+	}()
+	if err := c.Pinger.Ping(ctx); errors.Is(err, context.Canceled) {
+		slog.Warn("health probe canceled")
+	} else if err != nil {
+		slog.Error("health probe failed", "error", err)
+	}
+	return res
+}
+"""
+    GO_FAILED = '		slog.Error("health probe failed", "error", err)\n'
+    GO_TIMEOUT = '	slog.Error("health probe timed out", "dependency", c.Name)\n'
+
+    def node(self, text):
+        return self.run_on({"src/lib/server/health.ts": text})
+
+    def go(self, text, **extra):
+        return self.run_on({"lib/go.mod": "module x\n", "lib/health/health.go": text, **extra})
+
+    def test_both_paths_logged_pass(self):
+        for st, detail in (self.node(self.NODE), self.go(self.GO)):
+            self.assertEqual(st, audit.PASS, detail)
+
+    def test_a_silent_path_does_not_pass(self):
+        for run, text, cut, want in (
+            (self.node, self.NODE, self.NODE_FAILED, audit.FAIL),
+            (self.node, self.NODE, self.NODE_TIMEOUT, audit.FAIL),
+            (self.go, self.GO, self.GO_FAILED, audit.FAIL),
+            # What a late Go probe ends in is not read, only that no log says so.
+            (self.go, self.GO, self.GO_TIMEOUT, audit.MANUAL),
+        ):
+            self.assertIn(cut, text)
+            st, detail = run(text.replace(cut, ""))
+            self.assertEqual(st, want, f"{cut}: {detail}")
+
+    def test_words_in_a_value_do_not_sort_the_log(self):
+        st, detail = self.node(self.NODE.replace("dependency ${dep.name} is", "after ${timeout}ms ${dep.name} is"))
+        self.assertEqual(st, audit.PASS, detail)
+
+    def test_a_commented_timeout_log_does_not_count(self):
+        st, detail = self.node(self.NODE.replace(self.NODE_TIMEOUT, "  // log.error(`readyz: timed out`)\n"))
+        self.assertEqual(st, audit.FAIL, detail)
+
+    def test_a_go_test_log_does_not_count(self):
+        test = 'package health\n\nfunc f() { slog.Error("health probe failed") }\n'
+        st, detail = self.go(self.GO.replace(self.GO_FAILED, ""), **{"lib/health/health_test.go": test})
+        self.assertEqual(st, audit.FAIL, detail)
+
+    def test_a_log_in_another_package(self):
+        """It never makes a pass; a handler with no log of its own may lean on it."""
+        other = {"lib/store/migrate.go": 'package store\n\nfunc m() { slog.Error("stuck; /readyz reports it") }\n'}
+        one = self.GO.replace(self.GO_FAILED, "")
+        for text, want in ((one, audit.FAIL), (one.replace(self.GO_TIMEOUT, ""), audit.MANUAL)):
+            st, detail = self.go(text, **other)
+            self.assertEqual(st, want, detail)
+
+    def test_a_silent_return_before_the_failure_log_is_not_a_pass(self):
+        for test in ("ctx.Err() != nil", "os.IsTimeout(err)", "ne.Timeout()"):
+            st, detail = self.go(
+                "package health\n\nfunc (h *H) Ready(w http.ResponseWriter, r *http.Request) {\n"
+                f"	if err := ping(ctx); {test} {{\n		return\n	}} else if err != nil {{\n"
+                '		slog.Error("health probe failed", "error", err)\n	}\n}\n'
+            )
+            self.assertEqual(st, audit.MANUAL, f"{test}: {detail}")
+
+    def test_a_log_the_words_do_not_settle_is_manual(self):
+        for text in (
+            self.GO.replace("probe timed out", "probe abandoned at the deadline"),
+            self.GO.replace("probe timed out", "probe cancelled at the deadline"),
+            self.GO.replace("probe timed out", "probe failed: timed out").replace(self.GO_FAILED, ""),
+            self.GO.replace('slog.Error("health probe failed"', 'slog.With("a", 1).Error("health probe failed"'),
+            self.GO.replace('slog.Error("health probe failed"', "slog.Error(msg"),
+            self.GO.replace('slog.Error("health probe failed"', 'slog.With("a", 1).Error(msg'),
+            self.GO.replace('slog.Error("health probe failed"', "slog.LogAttrs(ctx, slog.LevelError, msg"),
+            self.GO.replace('slog.Error("health probe failed"', 'h.report("health probe failed"'),
+            self.GO.replace(
+                'slog.Error("health probe failed"', 'slog.LogAttrs(ctx, slog.LevelError, "health probe failed"'
+            ),
+        ):
+            self.assertNotEqual(text, self.GO)
+            st, detail = self.go(text)
+            self.assertEqual(st, audit.MANUAL, f"{detail}\n{text}")
+
+    def test_error_context_counts_and_http_error_is_no_log(self):
+        st, detail = self.go(self.GO.replace('slog.Error("health', 'slog.ErrorContext(r.Context(), "health'))
+        self.assertEqual(st, audit.PASS, detail)
+        st, detail = self.go(
+            self.GO.replace('slog.Error("health probe failed", "error", err)', "http.Error(w, x, 503)")
+        )
+        self.assertEqual(st, audit.FAIL, detail)
+
+    def test_a_late_node_probe_that_may_be_logged_is_manual(self):
+        late = self.NODE.replace(self.NODE_TIMEOUT, "")
+        after_race = "deadline])\n"
+        for text in (
+            late.replace(
+                "  return deps.map(", "  for (const d of bad) log.error(`readyz: ${d} is down`)\n  return deps.map("
+            ),
+            late.replace(after_race, after_race + '  if (!done) throw new Error("late")\n'),
+            late.replace("setTimeout(resolve", "setTimeout(() => reject(late)"),
+            "try { await ping(AbortSignal.timeout(3000)) } catch (err) {\n"
+            '  if (err.name === "TimeoutError") return\n  log.error("readyz: probe failed", err)\n}\n',
+        ):
+            self.assertNotEqual(text, late)
+            st, detail = self.node(text)
+            self.assertEqual(st, audit.MANUAL, f"{detail}\n{text}")
+
+    def test_the_routes_log_covers_the_health_module(self):
+        st, detail = self.run_on(
+            {
+                "src/lib/server/health.ts": self.NODE.replace(self.NODE_TIMEOUT, ""),
+                "src/routes/readyz.ts": 'if (body.status !== "ok") log.error("readyz: not ready")\n',
+            }
+        )
+        self.assertEqual(st, audit.MANUAL, detail)
+
+    def test_a_silent_catch_beside_another_log_is_not_a_pass(self):
+        st, detail = self.node(
+            'try { await ping() } catch { status = "fail" }\n'
+            'try { await all() } catch (e) { log.error("readyz: handler threw", e) }\n'
+        )
+        self.assertEqual(st, audit.MANUAL, detail)
+        st, detail = self.node(self.NODE + 'try { await more() } catch { status = "fail" }\n')
+        self.assertEqual(st, audit.MANUAL, detail)
+
+    def test_health_probe_names_readyz_in_go_only(self):
+        st, detail = self.node('log.error("health probe failed")\n')
+        self.assertEqual(st, audit.FAIL, detail)
+
+    def test_go_without_a_handler(self):
+        for text, want in (
+            ("package x\n\n// /readyz is Node's\n", audit.NA),
+            ('package x\n\nfunc f() { r.Get("/readyz", h.Check) }\n', audit.MANUAL),
+        ):
+            st, detail = self.go(text)
+            self.assertEqual(st, want, detail)
+
+    def test_the_scan_is_linear(self):
+        for junk in (
+            "func(",
+            '"',
+            "'\\",
+            "/*",
+            "`\\",
+            "catch(",
+            "log.error(",
+            "slog.Error(",
+            "{",
+            "${",
+            "func (h) ready",
+        ):
+            text = junk * (400_000 // len(junk))
+            t0 = time.process_time()
+            code, failed, _timeout, _unclear = audit._probe_logs(text, "readyz")
+            audit._js_misses(code, failed)
+            audit._GO_READY.search(code)
+            self.assertLess(time.process_time() - t0, 5, junk)
 
 
 class SENTRY03(unittest.TestCase):

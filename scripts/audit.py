@@ -69,6 +69,7 @@ loaded, and --fail-on exits 3.
 
 import argparse
 import atexit
+import bisect
 import contextlib
 import importlib.util
 import io
@@ -3072,39 +3073,126 @@ def _(r):
     return PASS, "no untrusted context spliced into run: or github-script"
 
 
+# Every alternative also ends at the end of the file, and a quote at the end of
+# its line: one that could fail would be retried from each later quote, and the
+# scan would be quadratic.
+_LEXEME = re.compile(
+    r"//[^\n]*|/\*.*?(?:\*/|\Z)|\"(?:\\.?|[^\"\\\n])*(?:\"|(?=\n)|\Z)"
+    r"|'(?:\\.?|[^'\\\n])*(?:'|(?=\n)|\Z)|`(?:\\.?|[^`\\])*(?:`|\Z)",
+    re.S,
+)
+_LOG_CALL = r"\b(?:slog|log|logger|console)\.(?:[Ee]rror|[Ww]arn)(?:Context\([^,]{0,80},|\()\s*"
+_LOGS_LITERAL = re.compile(_LOG_CALL + "$")
+_LOGS_VALUE = re.compile(_LOG_CALL + r"(?![\"'`)\s])|\)\.(?:Error|Warn)\((?![\"'`)])|\bslog\.Log(?:Attrs)?\(")
+_NO_LOG = re.compile(r"(?:\bpanic|\bSentry\.logger\.\w+)\(\s*$")
+_GO_READY = re.compile(r"\bfunc (?:\([^()\n]{0,80}\) )?\w{0,80}[Rr]eady\w*\([^()]{0,80}\bhttp\.ResponseWriter")
+_SAYS_TIMEOUT = re.compile(r"tim(?:ed|e)?[ -]?out|deadline|did not (?:answer|respond|complete|finish)", re.I)
+_SAYS_ASIDE = re.compile(r"panic|cancel|abandon|recover", re.I)
+_SAYS_FAILED = re.compile(r"fail|unhealthy|unreachable|error|down\b", re.I)
+
+
+def _probe_logs(text, named):
+    """(code, failed, timeout, unclear): the source without comments, where a
+    failed probe and a deadline are logged under a message matching `named`,
+    and whether something else there could be the log."""
+    code = _LEXEME.sub(lambda m: re.sub(r"[^\n]", " ", m[0]) if m[0][0] == "/" else m[0], text)
+    failed, timeout, unclear = [], [], bool(_LOGS_VALUE.search(code))
+    for m in _LEXEME.finditer(code):
+        msg = re.sub(r"\$\{[^}]{0,200}\}", "", m[0])
+        before = code[max(m.start() - 120, 0) : m.start()]
+        # A message, not a route: "/readyz" has neither a space nor a colon.
+        if not re.search(named, msg, re.I) or not re.search("[ :]", msg) or _NO_LOG.search(before):
+            continue
+        aside, late = _SAYS_ASIDE.search(msg), _SAYS_TIMEOUT.search(msg)
+        if not _LOGS_LITERAL.search(before) or late and (aside or _SAYS_FAILED.search(msg)):
+            unclear = True
+        elif late:
+            timeout.append(m.start())
+        elif not aside:
+            failed.append(m.start())
+    return code, failed, timeout, unclear
+
+
+def _js_catches(code):
+    """(open, close) of every catch block."""
+    bare = _LEXEME.sub(lambda m: " " * len(m[0]), code)
+    opens = {m.end() - 1 for m in re.finditer(r"\bcatch\s{0,9}(?:\([^()]{0,80}\)\s{0,9})?\{", bare)}
+    stack, out = [], []
+    for m in re.finditer(r"[{}]", bare):
+        if m[0] == "{":
+            stack.append(m.start())
+        elif stack and (start := stack.pop()) in opens:
+            out.append((start, m.start()))
+    return out
+
+
+def _js_misses(code, failed):
+    """(silent, lost): a catch marks the check failed with no log in it; every
+    log of a failure sits in a catch that a lost race never reaches."""
+
+    def inside(points, span):
+        i = bisect.bisect(points, span[0])
+        return i < len(points) and points[i] < span[1]
+
+    catches = _js_catches(code)
+    marks = [m.start() for m in re.finditer(r"[\"']fail[\"']", code)]
+    silent = any(inside(marks, c) and not inside(failed, c) for c in catches)
+    race = code.find("Promise.race(")
+    # The timer resolves the race, and nothing after it in that function throws.
+    lost = (
+        race >= 0
+        and re.search(r"\bsetTimeout\(\s*resolve\b", code)
+        and "throw" not in code[race : code.find("\n}", race)]
+    )
+    return silent, bool(lost) and all(any(c[0] < f < c[1] for c in catches) for f in failed)
+
+
 @check("HLT-04")
 def _(r):
     if has_go(r):
-        _rc, files = sh(
-            r,
-            "git grep -lI -E 'NewReadyHandler|/readyz|health probe|probe failed' -- '*.go'",
-        )
+        _rc, out = sh(r, "git grep -lI -E '/readyz|health probe' -- '*.go' ':(exclude)*_test.go'")
+        read = {f: _probe_logs((r / f).read_text(), r"readyz|health probe") for f in out.splitlines()}
+        dirs = {pathlib.PurePath(f).parent for f, got in read.items() if _GO_READY.search(got[0])}
+        # Only the handler's own package: auth's workspace migration logs an
+        # error that mentions /readyz, and it is not a probe's.
+        files = [f for f in read if pathlib.PurePath(f).parent in dirs]
         if not files:
+            if any("/readyz" in got[0] for got in read.values()):
+                return MANUAL, "/readyz is named but its handler was not found; read it"
             return NA, "no readyz handler found"
-        for rel in files.splitlines():
-            if re.search(r"slog\.(Error|Warn)\(", (r / rel).read_text()):
-                return PASS, "readyz probe failure logged (slog)"
-        return FAIL, "no failure log on the readyz probe path — a 503 with an empty log"
-    # Node front: the readyz route / server health module.
-    # Source files only: a workflow or script that probes someone else's
-    # /readyz is not a handler, and a test's log call is not the handler's.
-    files = [
-        f
-        for f in tracked(r, "*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs")
-        if re.search(r"readyz|server/health", f)
-        and not f.startswith((".github/", "scripts/"))
-        and not re.search(r"\.(test|spec)\.[a-z]+$", f)
-    ]
-    if not files:
-        return NA, "no readyz handler"
-    for rel in files:
-        # log.*: LOG-03 asks server code to log through its JSON logger. The
-        # message must name readyz, because the same file can log a background
-        # monitor's state while the probe itself stays silent.
-        code = _js_uncommented((r / rel).read_text())
-        if re.search(r"(?<![\w.])(console|log|logger)\.(error|warn)\(\s*[\"'`][^\"'`\n]*readyz", code):
-            return PASS, f"readyz probe failure logged ({rel})"
-    return FAIL, "no failure log on the readyz probe path — a 503 with an empty log"
+        elsewhere = [f for f in read if f not in files and read[f][1]]
+        if elsewhere and not any(read[f][1] or read[f][2] for f in files):
+            return MANUAL, f"{files[0]} logs no failed probe, but {elsewhere[0]} names one; read whether it covers it"
+        got = [read[f] for f in files]
+    else:
+        # Source files only: a workflow or script that probes someone else's
+        # /readyz is not a handler, and a test's log call is not the handler's.
+        files = [
+            f
+            for f in tracked(r, "*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs")
+            if re.search(r"readyz|server/health", f)
+            and not f.startswith((".github/", "scripts/"))
+            and not re.search(r"\.(test|spec)\.[a-z]+$", f)
+        ]
+        if not files:
+            return NA, "no readyz handler"
+        # The message must name readyz, because the same file can log a
+        # background monitor's state while the probe itself stays silent.
+        # One text: a log in the route can cover a probe in the health module.
+        got = [_probe_logs("\n".join((r / f).read_text() for f in files), "readyz")]
+    where = ", ".join(files[:3])
+    failed, timeout, unclear = (any(g[i] for g in got) for i in (1, 2, 3))
+    silent, lost = (False, False) if has_go(r) else _js_misses(*got[0][:2])
+    if not unclear and not failed:
+        return FAIL, f"{where}: no log names a failed readyz probe, a 503 with an empty log"
+    if not unclear and lost and not timeout:
+        return FAIL, f"{where}: a probe that misses the deadline is not logged, a 503 with an empty log"
+    if failed and timeout and not silent:
+        return PASS, f"a failed probe and the deadline are both logged ({where})"
+    own_deadline = has_go(r) or re.search(r"\brace\b|timeout|timer|abort|deadline", got[0][0], re.I)
+    if failed and not (unclear or silent or own_deadline):
+        return PASS, f"readyz probe failure logged, no deadline of its own ({where})"
+    return MANUAL, f"{where}: read whether a failed probe and the deadline timeout are both logged, naming readyz"
 
 
 @check("UI-02")

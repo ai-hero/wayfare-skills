@@ -36,12 +36,17 @@ jobs:
     # step runs and no verdict is posted, so ship-pr sees a failed run with
     # no failing step. Keep this a superset of what the shared workflow
     # declares; `checks`/`statuses` feed its CI gate.
+    #
+    # `id-token` lets it sign in to Claude as this run instead of with a stored
+    # key. Do not drop it as unused: the shared workflow may not ask for a
+    # scope until every caller grants it, so the grant always arrives first.
     permissions:
       pull-requests: write
       issues: write
       contents: read
       checks: read
       statuses: read
+      id-token: write
     # @main, deliberately: the fleet runs what is on the plugin repo's main and
     # nothing else. main there is PR-protected — approval required, stale
     # approvals dismissed on push, last-push approval required — so that

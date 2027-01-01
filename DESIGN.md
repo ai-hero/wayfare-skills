@@ -529,6 +529,7 @@ skill posts. What still needs judgment runs on demand, not on every commit.
   dependency bot's PR with no review are still refused.
 - Consequences: on that path no second reviewer stands behind the model, so it
   refuses what the model cannot see (README.md, *What auto-approve leaves to a
-  person*) and a PR that changes while it is read. Anyone with write access can
-  still post both self-review comments before the first review of the code, and
-  get the description check in its place.
+  person*) and a PR that changes while it is read. Whenever
+  no request for changes from a review of the code stands, both self-review
+  comments, which the author can post, or any comment review by someone else
+  still put the description check in place of the review of the code.

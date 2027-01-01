@@ -463,14 +463,14 @@ rs_reset; sed -i.bak 's/"s1","mode":"100644"/"s1","mode":"100755"/' "$RS/tree.js
 check "review-scope: a changed mode goes on" "MODEL" "$(scope)"
 ( cd "$DC" && : > omitted_paths.txt && git -C g diff -M HEAD~1 HEAD > pr.diff && bash -e "$WORK/diff-filter.sh" )
 check "review-scope: ...because the diff the model gets shows it" "new mode 100755" "$(grep -A2 'b/run.sh$' "$DC/pr_filtered.diff" | tail -1)"
-for f in .github/workflows/x.yaml .github/actions/a/run.sh .claude/settings.json ui/.Claude/rules/a.md infra/main.tf prod.tfvars Dockerfile.prod api/Dockerfile docker-compose.prod.yaml e2e/compose.yaml; do
+for f in .github/workflows/x.yaml .github/actions/a/run.sh .claude/settings.json ui/.Claude/rules/a.md infra/main.tf prod.tfvars Dockerfile.prod api/Dockerfile docker-compose.prod.yaml e2e/compose.yaml .mcp.json ui/.mcp.json api/prod.dockerfile Containerfile api/Containerfile.dev action.yml tools/a/action.yaml; do
   rs_reset; echo "$f" >> "$RS/changed_files.txt"
   check "review-scope: $f needs a person" "CLOSED 1" "$(scope) $(named "$f")"
   check "review-scope: ...not on a reviewed PR" "MODEL" "$(scope false)"
 done
 rs_reset; echo .github/workflows/old.yaml > "$RS/previous_files.txt"
 check "review-scope: so does moving one away" "CLOSED 1" "$(scope) $(named .github/workflows/old.yaml)"
-for f in scripts/check-dockerfiles.sh docs/claude/a.md .github/dependabot.yaml lib/tf.go; do
+for f in CLAUDE.md AGENTS.md .cursor/rules/a.mdc lib/transaction.yaml scripts/check-dockerfiles.sh docs/claude/a.md .github/dependabot.yaml lib/tf.go; do
   rs_reset; echo "$f" >> "$RS/changed_files.txt"
   check "review-scope: $f does not" "MODEL" "$(scope)"
 done

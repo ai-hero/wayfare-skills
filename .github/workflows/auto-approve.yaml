@@ -1298,13 +1298,15 @@ jobs:
               exit 0
             }
             # The one list of paths that one model alone may not approve: what
-            # runs with secrets, what steers agents, and what is deployed.
+            # runs with secrets, what sets up agents, and what is deployed. It
+            # is not all that steers an agent: README.md says what is left out.
             needs_person() { # PATH
               case "$REPO" in ai-hero/infrastructure-*) return 0 ;; esac
               case "$1" in
                 .github/workflows/*|.github/actions/*|.claude/*|*/.claude/*| \
+                .mcp.json|*/.mcp.json|action.y*ml|*/action.y*ml| \
                 *.tf|*.tf.json|*.tfvars|*.tfvars.json|*.terraform.lock.hcl| \
-                Dockerfile|Dockerfile.*|*/Dockerfile|*/Dockerfile.*| \
+                Dockerfile|Dockerfile.*|*/Dockerfile|*/Dockerfile.*|*.dockerfile|Containerfile*|*/Containerfile*| \
                 compose*.y*ml|*/compose*.y*ml|docker-compose*.y*ml|*/docker-compose*.y*ml) return 0 ;;
               esac
               return 1

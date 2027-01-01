@@ -637,27 +637,29 @@ arbitrary commit, turned out to be a way around the very branch protection the
 design depended on. A branch ref cannot be aimed anywhere; there is nothing to
 aim.
 
+`assets/auto-approve/caller.yaml` is what gets installed into consumers. It is
+not the logic and should stay small; `scripts/install-auto-approve.test.sh`
+asserts it stays a caller and that its secrets and permissions still line up
+with what `auto-approve.yaml` declares.
+
 ### What auto-approve leaves to a person
 
 `@auto-approve` reviews the code itself when nobody has reviewed the PR. That is
 one model with nobody behind it, so such a PR goes to a person when it changes:
 
-- `.github/workflows/`, `.github/actions/` or any `.claude/` folder;
-- Terraform files, a `Dockerfile`, or a Compose file;
+- `.github/workflows/`, `.github/actions/`, an `action.yml`, any `.claude/`
+  folder, or an `.mcp.json`;
+- Terraform files, a Dockerfile or Containerfile, or a Compose file;
 - anything in an `ai-hero/infrastructure-*` repo;
 - a submodule, a symlink, or a file the model is never shown (lockfiles,
   generated code, images, snapshots, credential files);
 - more than 150 files.
 
-The list of paths is `needs_person` in `auto-approve.yaml`. It does not cover a
+The list of paths is `needs_person` in `auto-approve.yaml`. It does not cover
+`CLAUDE.md`, `AGENTS.md` or `.cursor/rules`, though they steer agents, nor a
 script that CI or a deploy runs, a `Justfile`, package manifests, database
 migrations, or Kubernetes and Helm files in other repos: the model alone can
 approve those. A PR that somebody reviewed is not held to the list.
-
-`assets/auto-approve/caller.yaml` is what gets installed into consumers. It is
-not the logic and should stay small; `scripts/install-auto-approve.test.sh`
-asserts it stays a caller and that its secrets and permissions still line up
-with what `auto-approve.yaml` declares.
 
 ## HERO.md
 

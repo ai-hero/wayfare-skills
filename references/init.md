@@ -782,7 +782,8 @@ demand instead; see `scripts/check-hero-staleness.sh`.
 - Whether to install `.github/workflows/auto-approve.yaml` for
   `wayfare:wayfare-ship-pr`. If it is absent, ask: *"`wayfare:wayfare-ship-pr`
   lets you comment `@auto-approve` on a PR to get a Claude-verified approval
-  (gated by self-review, no unresolved threads, and PR-metadata checks). Install
+  (gated by green CI and no unresolved threads; it checks the description of a
+  PR somebody reviewed, and reviews the code of one nobody did). Install
   `.github/workflows/auto-approve.yaml`? It also requires an `ANTHROPIC_API_KEY`
   repo secret."*
   - If the user says yes, run the install in Step 6a below.

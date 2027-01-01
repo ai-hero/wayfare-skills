@@ -205,8 +205,8 @@ above, which is why `main`'s protection settings are a gate, not hygiene.
 
 ### Gates live in code, not in the prompt
 
-`auto-approve.yaml` checks *prior review present*, *all threads resolved* and
-*CI green* as deterministic bash steps before the model is consulted. Other
+`auto-approve.yaml` checks *all threads resolved* and *CI green*, and looks for a
+*prior review*, in deterministic bash steps before the model is consulted. Other
 repos in the fleet historically asked the model to judge those in the prompt.
 
 Deterministic beats judged for anything with a crisp answer: the model's job is
@@ -514,3 +514,20 @@ skill posts. What still needs judgment runs on demand, not on every commit.
   a person. The model can approve a file it saw only as a diff. File text is
   untrusted input, like the diff, and paths that typically hold credentials are
   withheld.
+
+### 2027-01-01: Auto-approve reviews the code itself when nobody has
+
+- Context: the workflow refused a PR nobody had reviewed. Its model step checked
+  only the description, the claimed tests and completeness, and relied on that
+  earlier review for the code. The two self-review comments that open the gate
+  can be posted by the author, so the refusal never proved that anyone read it.
+- Decision: a PR with a prior review is checked as before. One with none gets a
+  review of the code by a stronger model (`REVIEW_MODEL`), and its findings are
+  the request for changes. An unfinished self-review and a dependency bot's PR
+  with no review are still refused. The next run is given the last such request,
+  as untrusted data, to check whether its findings are fixed.
+- Consequences: on that path no second reviewer stands behind the model, so it
+  refuses what it cannot see: a file kept out of the diff (lockfiles, generated
+  code, images, snapshots), or a diff that is not of exactly the head commit.
+  Anyone with write access can still post both self-review comments and get the
+  description check in place of the review.

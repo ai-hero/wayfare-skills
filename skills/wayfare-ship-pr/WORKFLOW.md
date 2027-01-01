@@ -243,7 +243,10 @@ Definition of Done.
 
 Do not even post `@auto-approve` until every reviewer signal has been addressed.
 The local checks here mirror the workflow's gates so the user gets an immediate,
-actionable answer instead of waiting on a CI run that will fail anyway.
+actionable answer instead of waiting on a CI run that will fail anyway. The
+prior review (3a) is this skill's own rule: the workflow reviews the code itself
+when nobody has, but a PR shipped from here has had `wayfare:wayfare-review-pr`
+first.
 
 ```bash
 WAYFARE_ROOT="${CLAUDE_PLUGIN_ROOT:-${WAYFARE_ROOT:-$HOME/.claude/plugins/wayfare-skills}}"
@@ -266,8 +269,8 @@ PR_AUTHOR_TYPE=${PR_AUTHOR_JSON##* }
 
 # 3a — Prior review present (self-review OR reviewer review OR bot inline)
 # Branch on the rc: an empty count summed below reads as 0, "no review".
-# Both halves, matching the workflow gate: the findings comment alone is a
-# review that stopped half way, and triggering on it spends a run to be told so.
+# Both halves, as the workflow counts them: the findings comment alone is a
+# review that stopped half way, which the workflow refuses.
 SELF_REVIEW_FINDINGS=$(hero_self_review_count "$PR_NUMBER") \
   || { echo "wayfare-ship-pr: cannot read PR comments — the prior-review gate cannot be evaluated"; exit 1; }
 SELF_REVIEW_FIXES=$(hero_self_review_fixes_count "$PR_NUMBER") \
@@ -1621,9 +1624,10 @@ Skip `wayfare:wayfare-build-task`; it's not the deterministic next action.
 
 ## Notes
 
-- The workflow's gates (prior review present, all threads resolved) run
-  **before** the approval agent is invoked. A failed gate is the cheap path; do
-  not assume the agent is wrong if the verdict comes back fast.
+- The workflow's gates (all threads resolved, CI green, no unfinished
+  self-review) run **before** the approval agent is invoked. A failed gate is
+  the cheap path; do not assume the agent is wrong if the verdict comes back
+  fast.
 - Auto-approve is one signal among many. Branch protection, CODEOWNERS, and
   required status checks still apply. `gh pr merge` will fail loudly if any of
   those block the merge, and that is the correct behavior.

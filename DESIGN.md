@@ -205,8 +205,8 @@ above, which is why `main`'s protection settings are a gate, not hygiene.
 
 ### Gates live in code, not in the prompt
 
-`auto-approve.yaml` checks *prior review present*, *all threads resolved* and
-*CI green* as deterministic bash steps before the model is consulted. Other
+`auto-approve.yaml` checks *all threads resolved* and *CI green*, and looks for a
+*prior review*, in deterministic bash steps before the model is consulted. Other
 repos in the fleet historically asked the model to judge those in the prompt.
 
 Deterministic beats judged for anything with a crisp answer: the model's job is
@@ -514,3 +514,26 @@ skill posts. What still needs judgment runs on demand, not on every commit.
   a person. The model can approve a file it saw only as a diff. File text is
   untrusted input, like the diff, and paths that typically hold credentials are
   withheld.
+
+### 2027-01-01: Auto-approve reviews the code itself when nobody has
+
+- Context: the workflow refused a PR nobody had reviewed. Its model step checked
+  only the description, the claimed tests and completeness, and relied on that
+  earlier review for the code. The two self-review comments that open the gate
+  can be posted by the author, so the refusal never proved that anyone read it.
+- Decision: a PR with a prior review is checked as before. One with none gets a
+  review of the code by a stronger model (`REVIEW_MODEL`), and its findings are
+  the request for changes. While that request stands, later runs review the code
+  again and are given it, as untrusted data; only a writer's approval of the
+  head, or dismissing the request, ends that. An unfinished self-review and a
+  dependency bot's PR with no review are still refused. A comment that is
+  exactly `@auto-approve review` gets the review of the code whatever reviews or
+  markers the PR carries; on a dependency bot's PR it is refused.
+- Consequences: on that path no second reviewer stands behind the model, so it
+  refuses what the model cannot see (README.md, *What auto-approve leaves to a
+  person*) and a PR that changes while it is read. On a plain `@auto-approve`, whenever
+  no request for changes from a review of the code stands, both self-review
+  comments, which the author can post, or any comment review by someone else
+  still put the description check in place of the review of the code. Counting fewer
+  reviews would change what reviewed PRs get today, so `@auto-approve review` is
+  the text to use as a project's review comment in Wayfare.

@@ -1160,8 +1160,7 @@ render `push` with `(✓) push (opened ready; reverted to draft)`, and continue.
 Ready-for-review is Step 6's decision, made after the self-review has posted and
 its fixes have landed. A PR that is ready before that pulls the review bot in
 against code Step 5 is about to change, re-triggers it on every fix pushed
-afterwards, and fails auto-approve's prior-review gate, which costs a workflow
-run and a Claude call to learn what this one line would have said.
+afterwards, and fails wayfare-ship-pr's prior-review gate.
 
 Then, if the work-item is a task, run `hero_item_set_status ID review` and
 `hero_item_log ID note "PR_URL"`. Wayfare's roadmap shows it as in review from

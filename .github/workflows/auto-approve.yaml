@@ -43,8 +43,7 @@ env:
   # The request payload and the verdict footer both read this; bumping one
   # literal without the other posts a verdict attributed to the wrong model.
   CLAUDE_MODEL: claude-haiku-5-5
-  # Takes the place of CLAUDE_MODEL when nobody reviewed the PR and the run
-  # reviews the code itself.
+  # Takes the place of CLAUDE_MODEL when the run reviews the code itself.
   REVIEW_MODEL: claude-opus-5-6
 
 # No `defaults.run.shell`, deliberately. GitHub's default is `bash -e {0}`
@@ -803,6 +802,8 @@ jobs:
           DEPS_BOT: ${{ steps.pr.outputs.deps_bot }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
           REPO: ${{ github.repository }}
+          # Only here, never inside `run`: it is free text by whoever commented.
+          COMMENT: ${{ github.event.comment.body }}
         run: |
           # A PR somebody reviewed gets the description check. One nobody
           # reviewed gets review_code=true: the model step then reviews the
@@ -911,6 +912,11 @@ jobs:
 
           # test: begin prior-review-route
           REVIEW_CODE=false
+          # `@auto-approve review` asks for a review of the code whatever the PR
+          # carries: a comment review by an account that may only read, or the
+          # author's own markers, would otherwise skip it. Any letter case, as
+          # startsWith() in the job's `if` has it.
+          ASKED=$(shopt -s nocasematch; if [[ "${COMMENT:-}" =~ ^@auto-approve\ review[[:space:]]*$ ]]; then echo true; fi)
           # While this workflow's own review of the code asks for changes, a
           # comment or two markers must not swap it for the description check.
           # A writer's approval of this head may, and so may dismissing it.
@@ -930,19 +936,20 @@ jobs:
               esac
             done
           fi
-          if [ -z "$PENDING" ] && { [ "$SELF_REVIEW" -gt 0 ] || [ "$OTHER_REVIEWS" -gt 0 ] || [ "$BOT_INLINE" -gt 0 ]; }; then
+          if [ -z "$ASKED" ] && [ -z "$PENDING" ] && { [ "$SELF_REVIEW" -gt 0 ] || [ "$OTHER_REVIEWS" -gt 0 ] || [ "$BOT_INLINE" -gt 0 ]; }; then
             echo "passed=true" >> "$GITHUB_OUTPUT"
             {
               echo "## Prior Review: ✅"
               echo "Found prior review (self-review: $SELF_REVIEW [findings $SELF_REVIEW_FINDINGS, fixes $SELF_REVIEW_FIXES], other reviews: $OTHER_REVIEWS, bot inline: $BOT_INLINE)."
             } > prior_review.md
-          elif { [ -n "$PENDING" ] || [ "$SELF_REVIEW_FINDINGS" -eq 0 ]; } && [ "${DEPS_BOT:-}" = false ]; then
+          elif { [ -n "$ASKED" ] || [ -n "$PENDING" ] || [ "$SELF_REVIEW_FINDINGS" -eq 0 ]; } && [ "${DEPS_BOT:-}" = false ]; then
             # Not for a dependency bot: its lane approves with no model, so
             # there a pass here would be an approval nobody and nothing read.
             REVIEW_CODE=true
             echo "passed=true" >> "$GITHUB_OUTPUT"
             WHY="Nobody has reviewed this PR"
             [ -z "$PENDING" ] || WHY="The last review of the code by this workflow asked for changes, and no approval of this commit by a person has replaced it"
+            [ -z "$ASKED" ] || WHY="The comment asked for a review of the code, whatever reviews this PR has"
             {
               echo "## Prior Review: none to rely on"
               echo "$WHY, so \`@auto-approve\` reviews the code itself ($REVIEW_MODEL). Its result is the section named Code Review; if there is none below, the code was not reviewed."
@@ -951,7 +958,9 @@ jobs:
             echo "passed=false" >> "$GITHUB_OUTPUT"
             {
               echo "## Prior Review: ❌"
-              if [ "$SELF_REVIEW_FINDINGS" -gt 0 ]; then
+              if [ -n "$ASKED" ]; then
+                echo "A review of the code is not available on a dependency bot's PR, which is approved without a model. Have a person review it, then comment \`@auto-approve\`."
+              elif [ "$SELF_REVIEW_FINDINGS" -gt 0 ]; then
                 echo "A self-review posted findings but no improvements comment, so the review did not run to the end. Finish it — \`review-pr\` posts that comment even when it fixed nothing."
               else
                 echo "No prior review found. Run \`wayfare:wayfare-review-pr\` (\`hero-skills:review-pr\` on a plugin older than the wayfare rename) or wait for a code review agent (Copilot/CodeRabbit/Greptile) before requesting auto-approve."

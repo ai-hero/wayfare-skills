@@ -642,10 +642,24 @@ not the logic and should stay small; `scripts/install-auto-approve.test.sh`
 asserts it stays a caller and that its secrets and permissions still line up
 with what `auto-approve.yaml` declares.
 
+### Asking auto-approve to review the code
+
+`@auto-approve` reviews the code itself when nobody has reviewed the PR. Once
+somebody has, it checks only the description, and any submitted review counts,
+also one by an account that may only read, as do the author's two self-review
+comments.
+
+A comment that is exactly `@auto-approve review` always gets a review of the
+code. Use that text as a project's review comment in Wayfare: nobody else's
+comment can then turn the review that the project relies on into a check of the
+description. With any other text after it, `@auto-approve` works as if it stood
+alone. On a dependency bot's PR the command is refused, because those PRs are
+approved without a model.
+
 ### What auto-approve leaves to a person
 
-`@auto-approve` reviews the code itself when nobody has reviewed the PR. That is
-one model with nobody behind it, so such a PR goes to a person when it changes:
+A review of the code is one model with nobody behind it, so a PR that gets one
+goes to a person when it changes:
 
 - `.github/workflows/`, `.github/actions/`, an `action.yml`, any `.claude/`
   folder, or an `.mcp.json`;
@@ -659,7 +673,8 @@ The list of paths is `needs_person` in `auto-approve.yaml`. It does not cover
 `CLAUDE.md`, `AGENTS.md` or `.cursor/rules`, though they steer agents, nor a
 script that CI or a deploy runs, a `Justfile`, package manifests, database
 migrations, or Kubernetes and Helm files in other repos: the model alone can
-approve those. A PR that somebody reviewed is not held to the list.
+approve those. A PR that gets only the description check is not held to the
+list.
 
 ## HERO.md
 

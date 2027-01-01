@@ -1599,7 +1599,7 @@ route() {
   pr_fixture author
   comments_fixture "$1" "$2"
   : > "$WORK/route_out"
-  ( cd "$WORK" && PATH="$WORK/bin:$PATH" REPO=o/r HEAD_SHA=head DEPS_BOT="${3-false}" REVIEW_MODEL=opus GITHUB_OUTPUT="$WORK/route_out" bash -e -c '. ./prior-review.sh; . ./prior-review-route.sh' ) > /dev/null 2>&1
+  ( cd "$WORK" && PATH="$WORK/bin:$PATH" REPO=o/r HEAD_SHA=head COMMENT="${4-@auto-approve}" DEPS_BOT="${3-false}" REVIEW_MODEL=opus GITHUB_OUTPUT="$WORK/route_out" bash -e -c '. ./prior-review.sh; . ./prior-review-route.sh' ) > /dev/null 2>&1
   sed -n 's/^[a-z_]*=//p' "$WORK/route_out" | paste -sd'|' -
 }
 HUMAN='[{"user":{"login":"reviewer"},"state":"COMMENTED"}]'
@@ -1643,6 +1643,24 @@ for line in 'HEAD_SHA: ${{ steps.pr.outputs.head_sha }}' 'REPO: ${{ github.repos
 done
 check "route: an unfinished self-review is refused" "false|false" "$(route "$HALF" '[]')"
 check "route: ...with this workflow's own verdicts beside it too" "false|false" "$(route "$HALF" "$OWN")"
+ASK='@auto-approve review'
+check "route: asked for, a review of the code ignores a passer-by's review" "true|true" "$(route '[]' "$HUMAN" false "$ASK")"
+check "route: ...and the report says that it was asked for" "1 0" \
+  "$(grep -c 'asked for a review of the code' "$WORK/prior_review.md") $(grep -c 'Nobody has reviewed' "$WORK/prior_review.md")"
+check "route: ...ignores both markers" "true|true" "$(route "$FULL" '[]' false "$ASK")"
+check "route: ...ignores half a self-review" "true|true" "$(route "$HALF" '[]' false "$ASK")"
+check "route: ...ignores a writer's approval" "true|true" "$(route '[]' "$(cmts "$ASKED" "$(by writer APPROVED $L)")" false "$ASK")"
+check "route: ...with whitespace after it, in any letter case" "true|true" "$(route "$FULL" '[]' false $'@Auto-Approve Review \t\r\n\n')"
+for text in '@auto-approve reviewer' '@auto-approve review please' '@auto-approve  review' '@auto-approve-review' $'@auto-approve review\nplease' $'@auto-approve\n@auto-approve review' ''; do
+  check "route: $(jq -n --arg t "$text" '$t') asks for nothing" "true|false" "$(route "$FULL" '[]' false "$text")"
+done
+check "route: a comment is never run as a command" "true|false" "$(route "$FULL" '[]' false '@auto-approve $(touch ran) `touch ran`'; ls "$WORK/ran" 2>/dev/null)"
+check "route: asked for on a dependency bot's PR it is refused, a review there or not" "false|false false|false" \
+  "$(route '[]' "$HUMAN" true "$ASK") $(route '[]' '[]' true "$ASK")"
+check "route: ...with the reason" "1" "$(grep -c 'not available on a dependency bot' "$WORK/prior_review.md")"
+check "route: ...and where the lane is unknown" "false|false" "$(route '[]' "$HUMAN" '' "$ASK")"
+check "route: the comment's text comes in by env only" "1 1" \
+  "$(step_of 'Gate — prior review present' | grep -cxF '          COMMENT: ${{ github.event.comment.body }}') $(grep -v '^ *#' "$WF" | grep -F '${{' | grep -c 'comment\.body')"
 check "route: a dependency bot's PR with no review is refused" "false|false" "$(route '[]' '[]' true)"
 check "route: ...and one whose lane is unknown" "false|false" "$(route '[]' '[]' '')"
 

@@ -526,10 +526,14 @@ skill posts. What still needs judgment runs on demand, not on every commit.
   the request for changes. While that request stands, later runs review the code
   again and are given it, as untrusted data; only a writer's approval of the
   head, or dismissing the request, ends that. An unfinished self-review and a
-  dependency bot's PR with no review are still refused.
+  dependency bot's PR with no review are still refused. A comment that is
+  exactly `@auto-approve review` gets the review of the code whatever reviews or
+  markers the PR carries; on a dependency bot's PR it is refused.
 - Consequences: on that path no second reviewer stands behind the model, so it
   refuses what the model cannot see (README.md, *What auto-approve leaves to a
-  person*) and a PR that changes while it is read. Whenever
+  person*) and a PR that changes while it is read. On a plain `@auto-approve`, whenever
   no request for changes from a review of the code stands, both self-review
   comments, which the author can post, or any comment review by someone else
-  still put the description check in place of the review of the code.
+  still put the description check in place of the review of the code. Counting fewer
+  reviews would change what reviewed PRs get today, so `@auto-approve review` is
+  the text to use as a project's review comment in Wayfare.

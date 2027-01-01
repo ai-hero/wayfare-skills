@@ -55,7 +55,7 @@ env:
 jobs:
   claude-approve:
     runs-on: ubuntu-latest
-    # The model step can take 16 minutes (see the read loop), 25 when it
+    # The model step can take 16 minutes (see the read loop), 24 when it
     # reviews the code, and fetching a few hundred changed files several more.
     # Hitting this cap posts only a crash notice, never the cause. Do not raise
     # it alone: `dr ask` (ai-hero/drift) gives a run up after 35 minutes.
@@ -801,6 +801,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           DEPS_BOT: ${{ steps.pr.outputs.deps_bot }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          REPO: ${{ github.repository }}
         run: |
           # A PR somebody reviewed gets the description check. One nobody
           # reviewed gets review_code=true: the model step then reviews the
@@ -909,21 +911,41 @@ jobs:
 
           # test: begin prior-review-route
           REVIEW_CODE=false
-          if [ "$SELF_REVIEW" -gt 0 ] || [ "$OTHER_REVIEWS" -gt 0 ] || [ "$BOT_INLINE" -gt 0 ]; then
+          # While this workflow's own review of the code asks for changes, a
+          # comment or two markers must not swap it for the description check.
+          # A writer's approval of this head may, and so may dismissing it.
+          PENDING=
+          if [ "${DEPS_BOT:-}" = false ]; then
+            PENDING=$(jq -rs 'add // [] | map(select(.user.login == "github-actions[bot]"
+                        and ((.body // "") | test("(^|\n)## Code Review|^✅ Approved[^\n]*reviewed the code itself"))))
+                      | last | select(.state == "CHANGES_REQUESTED") | .submitted_at' reviews.json)
+          fi
+          if [ -n "$PENDING" ]; then
+            for login in $(jq -rs --arg at "$PENDING" --arg head "$HEAD_SHA" 'add // []
+                | map(select(.user.type == "User" and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))))
+                | group_by(.user.login)[] | last
+                | select(.state == "APPROVED" and .commit_id == $head and .submitted_at > $at) | .user.login' reviews.json); do
+              case "$(gh api "/repos/$REPO/collaborators/$login/permission" --jq .permission)" in
+                admin|maintain|write) PENDING= ;;
+              esac
+            done
+          fi
+          if [ -z "$PENDING" ] && { [ "$SELF_REVIEW" -gt 0 ] || [ "$OTHER_REVIEWS" -gt 0 ] || [ "$BOT_INLINE" -gt 0 ]; }; then
             echo "passed=true" >> "$GITHUB_OUTPUT"
             {
               echo "## Prior Review: ✅"
               echo "Found prior review (self-review: $SELF_REVIEW [findings $SELF_REVIEW_FINDINGS, fixes $SELF_REVIEW_FIXES], other reviews: $OTHER_REVIEWS, bot inline: $BOT_INLINE)."
-              echo "This run relies on that review and does not review the code itself."
             } > prior_review.md
-          elif [ "$SELF_REVIEW_FINDINGS" -eq 0 ] && [ "${DEPS_BOT:-}" = false ]; then
+          elif { [ -n "$PENDING" ] || [ "$SELF_REVIEW_FINDINGS" -eq 0 ]; } && [ "${DEPS_BOT:-}" = false ]; then
             # Not for a dependency bot: its lane approves with no model, so
             # there a pass here would be an approval nobody and nothing read.
             REVIEW_CODE=true
             echo "passed=true" >> "$GITHUB_OUTPUT"
+            WHY="Nobody has reviewed this PR"
+            [ -z "$PENDING" ] || WHY="The last review of the code by this workflow asked for changes, and no approval of this commit by a person has replaced it"
             {
-              echo "## Prior Review: none"
-              echo "Nobody has reviewed this PR, so \`@auto-approve\` reviews the code itself ($REVIEW_MODEL). Its result is the section named Code Review; if there is none below, the code was not reviewed."
+              echo "## Prior Review: none to rely on"
+              echo "$WHY, so \`@auto-approve\` reviews the code itself ($REVIEW_MODEL). Its result is the section named Code Review; if there is none below, the code was not reviewed."
             } > prior_review.md
           else
             echo "passed=false" >> "$GITHUB_OUTPUT"
@@ -1227,8 +1249,9 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
           REVIEW_CODE: ${{ steps.prior_review.outputs.review_code }}
-          CLAUDE_MODEL: ${{ steps.prior_review.outputs.review_code == 'true' && env.REVIEW_MODEL || env.CLAUDE_MODEL }}
+          CLAUDE_MODEL: ${{ steps.prior_review.outputs.review_code != 'false' && env.REVIEW_MODEL || env.CLAUDE_MODEL }}
         run: |
           fail_closed() {
             {
@@ -1270,33 +1293,79 @@ jobs:
           # code into a check of its description.
           : > last_request.txt
           if [ "${REVIEW_CODE:-}" != false ]; then
+            for_a_person() { # SENTENCE LIST
+              fail_closed "$1 A person has to review it:"$'\n\n'"$(head -20 <<<"$2")"
+              exit 0
+            }
+            # The one list of paths that one model alone may not approve: what
+            # runs with secrets, what steers agents, and what is deployed.
+            needs_person() { # PATH
+              case "$REPO" in ai-hero/infrastructure-*) return 0 ;; esac
+              case "$1" in
+                .github/workflows/*|.github/actions/*|.claude/*|*/.claude/*| \
+                *.tf|*.tf.json|*.tfvars|*.tfvars.json|*.terraform.lock.hcl| \
+                Dockerfile|Dockerfile.*|*/Dockerfile|*/Dockerfile.*| \
+                compose*.y*ml|*/compose*.y*ml|docker-compose*.y*ml|*/docker-compose*.y*ml) return 0 ;;
+              esac
+              return 1
+            }
+            SENSITIVE=$(shopt -s nocasematch
+              while IFS= read -r f; do
+                if needs_person "$f"; then printf -- '- `%s`\n' "${f//\`/}"; fi
+              done < <(cat changed_files.txt previous_files.txt))
+            [ -z "$SENSITIVE" ] || for_a_person "This run reviews the code itself, and that is not enough for a change to CI, agent or deploy configuration." "$SENSITIVE"
+            # Each file costs over a second to fetch, out of the minutes the
+            # job has beside the model step.
+            FILES=$(jq -s length files.jsonl)
+            if [ "$FILES" -gt 150 ]; then
+              fail_closed "This PR changes $FILES files, and this run can review the code of at most 150. Split the PR, or have a person review it."
+              exit 0
+            fi
+            # A submodule's diff is two commit ids, and a link's is a path:
+            # read_file serves neither what they point to.
+            LINKS=$(jq -r --slurpfile ht tree.json --slurpfile bt base_tree.json '
+              ($ht[0].tree | map({key: .path, value: .mode}) | from_entries) as $head
+              | ($bt[0].tree | map({key: .path, value: .mode}) | from_entries) as $base
+              | select($head[.filename], $base[.previous_filename // .filename] | IN("160000", "120000"))
+              | "- `\(.filename | gsub("`"; ""))`"' files.jsonl | sort -u)
+            [ -z "$LINKS" ] || for_a_person "This run reviews the code itself, and cannot see what a submodule or a symlink points to." "$LINKS"
             # With no other reviewer, a file the model is not shown is a file
             # nobody read.
             UNSHOWN=$(awk -F'\t' '$3 != "removed" { gsub(/`/, "", $1); print "- `" $1 "` (" $2 ")" }' omitted.tsv)
-            if [ -n "$UNSHOWN" ]; then
-              fail_closed "Nobody has reviewed this PR, and these files are never shown to the model, so a person has to review it:"$'\n\n'"$(head -20 <<<"$UNSHOWN")"
-              exit 0
-            fi
+            [ -z "$UNSHOWN" ] || for_a_person "This run reviews the code itself, and these files are never shown to the model." "$UNSHOWN"
+            # Whether the PR is still what pinned.diff shows. A retarget, or a
+            # push to the base, changes that without moving the head. The steps
+            # after this one load it from the file.
+            diff_to() { # FILE API_PATH
+              gh api -H "Accept: application/vnd.github.v3.diff" "$2" > "$1" \
+                || { sleep 5; gh api -H "Accept: application/vnd.github.v3.diff" "$2" > "$1"; }
+            }
+            still_read() {
+              gh api "/repos/$REPO/pulls/$PR_NUMBER" > now.json \
+                || { sleep 5; gh api "/repos/$REPO/pulls/$PR_NUMBER" > now.json; } || return 1
+              jq -es '.[0].head.sha == .[1].head.sha and .[0].base.ref == .[1].base.ref' pr.json now.json > /dev/null || return 1
+              diff_to now.diff "/repos/$REPO/pulls/$PR_NUMBER" && cmp -s now.diff pinned.diff
+            }
+            declare -f diff_to still_read > still_read.sh
             # The diff and the files list were fetched by PR number, so they
             # are of whatever the head was at that moment. A push away and back
-            # passes the head check at the end of the run, so compare with the
-            # diff of the two commits, and each listed file with the head tree.
-            if ! gh api -H "Accept: application/vnd.github.v3.diff" \
-                 "/repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" > pinned.diff \
+            # passes every later check of the head, so compare with the diff of
+            # the two commits, and each listed file with the head tree.
+            if ! diff_to pinned.diff "/repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" \
                || ! cmp -s pinned.diff pr.diff \
-               || [ "$(grep -c '^diff --git ' pinned.diff)" != "$(jq -s length files.jsonl)" ] \
+               || [ "$(grep -c '^diff --git ' pinned.diff)" != "$FILES" ] \
                || ! jq -es --slurpfile t tree.json '
                     ($t[0].tree | map({key: .path, value: .sha}) | from_entries) as $head
                     | all(.[]; $head[.filename] == (if .status == "removed" then null else .sha end))
                   ' files.jsonl > /dev/null; then
-              fail_closed "Could not confirm that the diff is the one of \`$HEAD_SHA\`: the PR was pushed to during this run, or it changes too many files for GitHub to show as one diff. Re-run \`@auto-approve\`; if it says so again, a person has to review it."
+              fail_closed "Could not confirm that the diff is the one of \`$HEAD_SHA\`: the PR was pushed to during this run, or GitHub did not answer. Re-run \`@auto-approve\`; if it says so again, a person has to review it."
               exit 0
             fi
             # Only a request that came with a review of the code: a later
             # refusal over red CI would otherwise hide the findings.
             jq -rs 'add // [] | map(select(.user.login == "github-actions[bot]"
-                      and .state == "CHANGES_REQUESTED"
-                      and ((.body // "") | test("(^|\n)## Code Review")))) | last | .body // ""' \
+                      and ((.body // "") | test("(^|\n)## Code Review")))) | last
+                      | select(.state == "CHANGES_REQUESTED") | .body' \
               reviews.json | head -c 30000 > last_request.txt
           fi
           # test: end review-scope
@@ -1449,15 +1518,20 @@ jobs:
           # Retry once on 5xx/429/529 only: a 4xx is deterministic and comes
           # back identical.
           # test: begin ask
-          # A review of the code thinks for longer than 180 seconds. Two calls
-          # of this length after the read deadline still end inside the job.
+          # A review of the code thinks for longer than 180 seconds. No call of
+          # it runs past ASK_END: the read loop keeps the time after that for
+          # one last call, and a job over its limit posts no findings at all.
           ASK_LIMIT=180
-          [ "${REVIEW_CODE:-}" = false ] || ASK_LIMIT=420
+          ASK_END=
+          if [ "${REVIEW_CODE:-}" != false ]; then ASK_LIMIT=420; ASK_END=1020; fi
           ask() {
+            local limit=$ASK_LIMIT
             HTTP=000
             for attempt in 1 2; do
+              if [ -n "$ASK_END" ] && [ $((ASK_END - SECONDS)) -lt "$limit" ]; then limit=$((ASK_END - SECONDS)); fi
+              [ "$limit" -ge 10 ] || break
               rm -f body.json
-              HTTP=$(curl -sS --max-time "$ASK_LIMIT" -o body.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+              HTTP=$(curl -sS --max-time "$limit" -o body.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
                    -H "Content-Type: application/json" \
                    -H "x-api-key: $ANTHROPIC_API_KEY" \
                    -H "anthropic-version: 2023-06-01" \
@@ -1552,13 +1626,35 @@ jobs:
           # Six slow rounds would outlast the job, and a cancelled job posts a
           # crash notice in place of the reason.
           READ_DEADLINE=${READ_DEADLINE:-600}
+          LAST=
           for round in 1 2 3 4 5 6; do
-            [ "$SECONDS" -lt "$READ_DEADLINE" ] || break
-            if [ "$round" -eq 6 ]; then
+            [ "$round" -ne 6 ] || LAST=round
+            if [ "$SECONDS" -ge "$READ_DEADLINE" ]; then
+              [ "${REVIEW_CODE:-}" != false ] || break
+              LAST=late
+            fi
+            if [ -n "$LAST" ]; then
               jq '.tool_choice = {type: "none"}' payload.json > payload.next && mv payload.next payload.json
             fi
+            if [ -n "$LAST" ] && [ "${REVIEW_CODE:-}" != false ]; then
+              ASK_END=1440
+              # Less effort only when time ran out: the same call would be as
+              # slow again.
+              jq --arg last "$LAST" '
+                (if $last == "late" then .output_config.effort = "low" else . end)
+                | .messages[-1].content |= (if type == "string" then [{type: "text", text: .}] else . end)
+                    + [{type: "text", text: "Time is up: no more files can be read. Give the complete final answer now, in the required format, with every finding you have. Mark a check you could not settle as ❌."}]
+              ' payload.json > payload.next && mv payload.next payload.json
+            fi
             ask
-            case "$HTTP" in 2??) ;; *) break ;; esac
+            case "$HTTP" in
+              2??) ;;
+              000|429|5??)
+                [ -z "$LAST" ] && [ "${REVIEW_CODE:-}" != false ] || break
+                READ_DEADLINE=0
+                continue ;;
+              *) break ;;
+            esac
             [ "$(jq -r '.stop_reason // ""' body.json)" = tool_use ] || break
             jq -c '.usage // {}' body.json || true
             answer_reads
@@ -1637,6 +1733,7 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
           GATES_OUTCOME: ${{ steps.gates.outcome }}
+          REPO: ${{ github.repository }}
           REVIEW_CODE: ${{ steps.prior_review.outputs.review_code }}
         run: |
           # model.md, when it exists, is the verdict source, not review.md:
@@ -1760,6 +1857,17 @@ jobs:
             } >> review.md
           fi
 
+          # test: begin still-read
+          if [ "$VERDICT_TOKEN" = APPROVE ] && [ "${REVIEW_CODE:-}" != false ] && ! { [ -f still_read.sh ] && . ./still_read.sh && still_read; }; then
+            VERDICT_TOKEN=REQUEST_CHANGES
+            {
+              echo ""
+              echo "## PR changed: ❌"
+              echo "The head, the base branch or the diff of this PR is not what was reviewed any more, or could not be read again. Re-run \`@auto-approve\`."
+            } >> review.md
+          fi
+          # test: end still-read
+
           if [ "$VERDICT_TOKEN" = "APPROVE" ]; then
             echo "verdict=approve" >> "$GITHUB_OUTPUT"
           else
@@ -1774,7 +1882,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
-          CLAUDE_MODEL: ${{ steps.prior_review.outputs.review_code == 'true' && env.REVIEW_MODEL || env.CLAUDE_MODEL }}
+          CLAUDE_MODEL: ${{ steps.prior_review.outputs.review_code != 'false' && env.REVIEW_MODEL || env.CLAUDE_MODEL }}
         run: |
           REVIEW_BODY=$(cat review.md)
           TIMESTAMP=$(date -u +"%Y-%m-%d %H:%M UTC")
@@ -1834,7 +1942,7 @@ jobs:
           if [ "$VERDICT_OUT" = "approve" ]; then
             VERDICT="APPROVE"
             HEADLINE="✅ Approved — prior review present, all comments resolved, CI green, PR metadata verified."
-            [ "${REVIEW_CODE:-}" = false ] || HEADLINE="✅ Approved — nobody had reviewed this PR, so $REVIEW_MODEL reviewed the code itself; all comments resolved, CI green, PR metadata verified."
+            [ "${REVIEW_CODE:-}" = false ] || HEADLINE="✅ Approved — $REVIEW_MODEL reviewed the code itself; all comments resolved, CI green, PR metadata verified."
             DETAIL="Verified on \`$HEAD_SHA\` by $RUN_URL — the full report is in this PR's verification comment."
           else
             VERDICT="REQUEST_CHANGES"
@@ -1847,24 +1955,40 @@ jobs:
           # test: end submit-verdict
           # commit_id pins the review to the SHA the gates read; without it
           # GitHub attaches it to whatever the head is at submission time.
-          gh api --method POST \
+          APPROVAL_ID=$(gh api --method POST \
             /repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews \
             -f event="$VERDICT" \
             -f commit_id="$HEAD_SHA" \
-            -f body="$BODY"
+            -f body="$BODY" --jq .id)
 
           # test: begin late-push
-          # A push after the last head check gets an approval younger than
-          # itself, which nothing dismisses. The same account's later request
-          # for changes takes its place.
-          if [ "$VERDICT_OUT" = approve ] && [ "${REVIEW_CODE:-}" != false ]; then
-            NOW_SHA=$(gh api "/repos/$REPO/pulls/$PR_NUMBER" --jq '.head.sha') || NOW_SHA=
-            if [ "$NOW_SHA" != "$HEAD_SHA" ]; then
-              gh api --method POST "/repos/$REPO/pulls/$PR_NUMBER/reviews" \
-                -f event=REQUEST_CHANGES -f commit_id="$HEAD_SHA" \
-                -f body="❌ Changes requested. The PR head is \`${NOW_SHA:-unknown}\`, not the reviewed \`$HEAD_SHA\`, so the approval just given does not cover it. Re-run \`@auto-approve\`."
-              exit 1
-            fi
+          # A push after the last check gets an approval younger than itself,
+          # which nothing dismisses. The same account's later request for
+          # changes takes its place. Its Code Review heading is what keeps the
+          # next run on the review of the code.
+          if [ "$VERDICT_OUT" = approve ] && [ "${REVIEW_CODE:-}" != false ] && ! { [ -f still_read.sh ] && . ./still_read.sh && still_read; }; then
+            twice() { "$@" || { sleep 5; "$@"; }; }
+            GONE="The approval of \`$HEAD_SHA\` does not hold: the PR changed while it was given, or could not be read again. Re-run \`@auto-approve\`."
+            twice gh api --method POST "/repos/$REPO/pulls/$PR_NUMBER/reviews" \
+              -f event=REQUEST_CHANGES -f commit_id="$HEAD_SHA" -f body="❌ Changes requested.
+
+          ## Code Review: ❌
+          $GONE" > /dev/null \
+              || twice gh api --method PUT "/repos/$REPO/pulls/$PR_NUMBER/reviews/$APPROVAL_ID/dismissals" \
+                -f event=DISMISS -f message="$GONE" > /dev/null \
+              || echo "::error::could not take back the approval on PR #$PR_NUMBER, which does not hold: dismiss it by hand"
+            NOTICE="<!-- claude-approve -->
+          🤖 **wayfare Pre-Approve Check**
+
+          ## Verdict
+          REQUEST_CHANGES
+          $GONE See $RUN_URL."
+            COMMENT=$(gh api --paginate "/repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" \
+              --jq '.[] | select(.body | startswith("<!-- claude-approve -->")) | .id' | head -1)
+            { [ -n "$COMMENT" ] && twice gh api --method PATCH "/repos/$REPO/issues/comments/$COMMENT" -f body="$NOTICE" > /dev/null; } \
+              || twice gh api --method POST "/repos/$REPO/issues/$PR_NUMBER/comments" -f body="$NOTICE" > /dev/null \
+              || echo "::error::could not say on PR #$PR_NUMBER that its approval does not hold"
+            exit 1
           fi
           # test: end late-push
 

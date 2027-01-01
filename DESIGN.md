@@ -523,11 +523,12 @@ skill posts. What still needs judgment runs on demand, not on every commit.
   can be posted by the author, so the refusal never proved that anyone read it.
 - Decision: a PR with a prior review is checked as before. One with none gets a
   review of the code by a stronger model (`REVIEW_MODEL`), and its findings are
-  the request for changes. An unfinished self-review and a dependency bot's PR
-  with no review are still refused. The next run is given the last such request,
-  as untrusted data, to check whether its findings are fixed.
+  the request for changes. While that request stands, later runs review the code
+  again and are given it, as untrusted data; only a writer's approval of the
+  head, or dismissing the request, ends that. An unfinished self-review and a
+  dependency bot's PR with no review are still refused.
 - Consequences: on that path no second reviewer stands behind the model, so it
-  refuses what it cannot see: a file kept out of the diff (lockfiles, generated
-  code, images, snapshots), or a diff that is not of exactly the head commit.
-  Anyone with write access can still post both self-review comments and get the
-  description check in place of the review.
+  refuses what the model cannot see (README.md, *What auto-approve leaves to a
+  person*) and a PR that changes while it is read. Anyone with write access can
+  still post both self-review comments before the first review of the code, and
+  get the description check in its place.

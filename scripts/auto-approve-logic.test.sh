@@ -51,7 +51,7 @@ run_block() { # NAME [env assignments...] -> runs in $WORK under bash -e
   ( cd "$WORK" && env "$@" bash -e "$WORK/$name.sh" )
 }
 
-for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list diff-rebuild diff-coverage gap-gate fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review prior-review-route review-scope late-push tree-guard contents-fetch threads-paginate untag ask read-loop model-read model-write; do
+for name in actor-permission classify diff-filter go-pkgs claims ci-decision verdict-parse bot-lane files-list diff-rebuild diff-coverage gap-gate fleet-workflow caller-match gates-report submit-verdict crash-notice prior-review prior-review-route review-scope still-read late-push tree-guard contents-fetch threads-paginate untag ask read-loop model-read model-write; do
   extract "$name" > "$WORK/$name.sh"
   check "extract: $name non-empty" "yes" "$([[ -s "$WORK/$name.sh" ]] && echo yes || echo no)"
   check "extract: $name parses" "0" "$(bash -n "$WORK/$name.sh" 2>/dev/null; echo $?)"
@@ -412,19 +412,24 @@ RS="$WORK/rs"; mkdir -p "$RS/bin"
 cat > "$RS/bin/gh" <<'GH'
 #!/usr/bin/env bash
 echo "${*: -1}" >> gh_calls
-cat compare.diff && exit "${GH_RC:-0}"
+[ -z "${FLAKY:-}" ] || [ -f flaked ] || { : > flaked; echo '{"message":"502"}'; exit 1; }
+case "$*" in *v3.diff*) cat "${NOW_DIFF:-compare.diff}" ;; *) cat now_pr.json ;; esac
+exit "${GH_RC:-0}"
 GH
 chmod +x "$RS/bin/gh"
 rs_reset() {
   printf 'diff --git a/a.go b/a.go\n@@ -1 +1 @@\n+x\ndiff --git a/b.go b/b.go\n@@ -1 +0,0 @@\n-y\n' > "$RS/pr.diff"
   cp "$RS/pr.diff" "$RS/compare.diff"
   printf '%s\n' '{"filename":"a.go","status":"modified","sha":"s1"}' '{"filename":"b.go","status":"removed","sha":"s2"}' > "$RS/files.jsonl"
-  echo '{"tree":[{"path":"a.go","sha":"s1"},{"path":"c.go","sha":"s3"}]}' > "$RS/tree.json"
+  echo '{"tree":[{"path":"a.go","sha":"s1","mode":"100644"},{"path":"c.go","sha":"s3","mode":"100644"}]}' > "$RS/tree.json"
+  echo '{"tree":[{"path":"a.go","sha":"s0","mode":"100644"},{"path":"b.go","sha":"s2","mode":"100644"}]}' > "$RS/base_tree.json"
+  printf 'a.go\nb.go\n' > "$RS/changed_files.txt"; : > "$RS/previous_files.txt"; rm -f "$RS/flaked"
+  echo '{"head":{"sha":"head"},"base":{"ref":"task/12"}}' | tee "$RS/pr.json" > "$RS/now_pr.json"
   : > "$RS/omitted.tsv"; echo '[]' > "$RS/reviews.json"; : > "$RS/gh_calls"
 }
 scope() { # [REVIEW_CODE] -> CLOSED or MODEL
-  ( cd "$RS" && { echo 'fail_closed() { printf "%s" "$1" > closed.txt; echo CLOSED; }'; cat "$WORK/review-scope.sh"; echo 'echo MODEL'; } > run.sh \
-    && PATH="$RS/bin:$PATH" REPO=o/r BASE_SHA=base HEAD_SHA=head REVIEW_CODE="${1-true}" bash -e run.sh 2>/dev/null )
+  ( cd "$RS" && { echo 'sleep() { :; }; fail_closed() { printf "%s" "$1" > closed.txt; echo CLOSED; }'; cat "$WORK/review-scope.sh"; echo 'echo MODEL'; } > run.sh \
+    && PATH="$RS/bin:$PATH" REPO="${SCOPE_REPO:-o/r}" PR_NUMBER=1 BASE_SHA=base HEAD_SHA=head REVIEW_CODE="${1-true}" bash -e run.sh 2>/dev/null )
 }
 rs_reset
 check "review-scope: a diff of exactly the head goes on" "MODEL" "$(scope)"
@@ -435,6 +440,7 @@ check "review-scope: ...an unset REVIEW_CODE too" "CLOSED" "$(scope '')"
 check "review-scope: ...and a reviewed PR is left as it was" "MODEL" "$(scope false)"
 rs_reset
 check "review-scope: a failed comparison is refused" "CLOSED" "$(GH_RC=1 scope)"
+rs_reset; check "review-scope: one failed comparison is tried again" "MODEL" "$(FLAKY=1 scope)"
 sed -i.bak 's/"s1"/"other"/' "$RS/files.jsonl"
 check "review-scope: a listed file that is not the head's is refused" "CLOSED" "$(scope)"
 rs_reset; sed -i.bak '1d' "$RS/files.jsonl"
@@ -446,6 +452,44 @@ check "review-scope: a file the model is not shown is refused, by name" "CLOSED 
 check "review-scope: ...but not on a reviewed PR" "MODEL" "$(scope false)"
 printf 'logo.png\tbinary\tremoved\t+0/-0\n' > "$RS/omitted.tsv"
 check "review-scope: a removed one hides nothing" "MODEL" "$(scope)"
+named() { grep -cF -- "- \`$1\`" "$RS/closed.txt"; }
+for m in 160000 120000; do
+  rs_reset; sed -i.bak "s/\"s1\",\"mode\":\"100644\"/\"s1\",\"mode\":\"$m\"/" "$RS/tree.json"
+  check "review-scope: an entry that becomes mode $m is refused, by name" "CLOSED 1" "$(scope) $(named a.go)"
+  rs_reset; sed -i.bak "s/\"s2\",\"mode\":\"100644\"/\"s2\",\"mode\":\"$m\"/" "$RS/base_tree.json"
+  check "review-scope: ...and one that was" "CLOSED 1" "$(scope) $(named b.go)"
+done
+rs_reset; sed -i.bak 's/"s1","mode":"100644"/"s1","mode":"100755"/' "$RS/tree.json"
+check "review-scope: a changed mode goes on" "MODEL" "$(scope)"
+( cd "$DC" && : > omitted_paths.txt && git -C g diff -M HEAD~1 HEAD > pr.diff && bash -e "$WORK/diff-filter.sh" )
+check "review-scope: ...because the diff the model gets shows it" "new mode 100755" "$(grep -A2 'b/run.sh$' "$DC/pr_filtered.diff" | tail -1)"
+for f in .github/workflows/x.yaml .github/actions/a/run.sh .claude/settings.json ui/.Claude/rules/a.md infra/main.tf prod.tfvars Dockerfile.prod api/Dockerfile docker-compose.prod.yaml e2e/compose.yaml; do
+  rs_reset; echo "$f" >> "$RS/changed_files.txt"
+  check "review-scope: $f needs a person" "CLOSED 1" "$(scope) $(named "$f")"
+  check "review-scope: ...not on a reviewed PR" "MODEL" "$(scope false)"
+done
+rs_reset; echo .github/workflows/old.yaml > "$RS/previous_files.txt"
+check "review-scope: so does moving one away" "CLOSED 1" "$(scope) $(named .github/workflows/old.yaml)"
+for f in scripts/check-dockerfiles.sh docs/claude/a.md .github/dependabot.yaml lib/tf.go; do
+  rs_reset; echo "$f" >> "$RS/changed_files.txt"
+  check "review-scope: $f does not" "MODEL" "$(scope)"
+done
+rs_reset; check "review-scope: an infrastructure repo needs one for any file" "CLOSED 1" "$(SCOPE_REPO=ai-hero/infrastructure-deployments scope) $(named a.go)"
+rs_reset; for _ in $(seq 149); do echo '{"filename":"a.go","status":"modified","sha":"s1"}'; done >> "$RS/files.jsonl"
+check "review-scope: more files than fit are refused, and the sentence says so" "CLOSED yes" \
+  "$(scope) $(grep -q 'changes 151 files' "$RS/closed.txt" && echo yes || echo no)"
+# The two late checks run what review-scope wrote.
+still() { ( cd "$RS" && PATH="$RS/bin:$PATH" REPO=o/r PR_NUMBER=1 bash -c 'sleep() { :; }; . ./still_read.sh && still_read && echo yes || echo no' 2>/dev/null ); }
+rs_reset; scope > /dev/null
+check "still_read: the same head, base and diff" "yes" "$(still)"
+check "still_read: one failed call is tried again" "yes" "$(FLAKY=1 still)"
+check "still_read: a call that keeps failing is a no" "no" "$(GH_RC=1 still)"
+echo '{"head":{"sha":"head"},"base":{"ref":"main"}}' > "$RS/now_pr.json"
+check "still_read: retargeted onto another base" "no" "$(still)"
+echo '{"head":{"sha":"new"},"base":{"ref":"task/12"}}' > "$RS/now_pr.json"
+check "still_read: another head" "no" "$(still)"
+rs_reset; echo other > "$RS/now.other"
+check "still_read: a push to the base that changes the diff" "no" "$(NOW_DIFF=now.other still)"
 rv() { jq -nc --arg u "$1" --arg s "$2" --arg b "$3" '{user: {login: $u}, state: $s, body: $b}'; }
 BOT='github-actions[bot]'
 # Two pages, as --paginate prints them.
@@ -453,6 +497,8 @@ BOT='github-actions[bot]'
   jq -sc . <<<"$(rv "$BOT" CHANGES_REQUESTED $'## CI: ❌\nRED'; rv mallory CHANGES_REQUESTED $'## Code Review: ❌\nFORGED')"; } > "$RS/reviews.json"
 check "review-scope: the second round gets the last review's findings, past a red-CI refusal" "MODEL SECOND" "$(scope) $(tail -1 "$RS/last_request.txt")"
 check "review-scope: a reviewed PR is given none" "MODEL 0" "$(scope false) $(wc -c < "$RS/last_request.txt" | tr -d ' ')"
+jq -sc . <<<"$(rv "$BOT" CHANGES_REQUESTED $'## Code Review: ❌\nFIRST'; rv "$BOT" DISMISSED $'## Code Review: ❌\nSECOND')" > "$RS/reviews.json"
+check "review-scope: a request a person dismissed brings back no older one" "MODEL 0" "$(scope) $(tr -d '\n' < "$RS/last_request.txt" | wc -c | tr -d ' ')"
 echo '[]' > "$RS/reviews.json"
 check "review-scope: the first round has none" "MODEL 0" "$(scope) $(tr -d '\n' < "$RS/last_request.txt" | wc -c | tr -d ' ')"
 
@@ -485,7 +531,7 @@ read_loop() { # RESPONSE... -> runs the loop in $RL
   echo '{"messages":[{"role":"user","content":"q"}]}' > "$RL/payload.json"
   echo '{"tree":[{"path":"a b/#x.go","type":"blob","mode":"100644"},{"path":"broken.go","type":"blob","mode":"100644"},{"path":"big.go","type":"blob","mode":"100644"},{"path":"flaky.go","type":"blob","mode":"100644"},{"path":".env","type":"blob","mode":"100644"},{"path":"certs/prod.pem","type":"blob","mode":"100644"},{"path":"logo.png","type":"blob","mode":"100644"},{"path":"x##[error]y.go","type":"blob","mode":"100644"},{"path":"run.sh","type":"blob","mode":"100755"},{"path":"link","type":"blob","mode":"120000"},{"path":"sub","type":"commit","mode":"160000"},{"path":"dir","type":"tree","mode":"040000"}]}' > "$RL/tree.json"
   {
-    echo 'sleep() { :; }; N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
+    echo 'sleep() { :; }; N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; [ "$N" != 1 ] || HTTP="${FIRST_HTTP:-$HTTP}"; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
     cat "$WORK/read-loop.sh"
     echo 'echo "failed=$READ_FAILED"'
   } > "$RL/run.sh"
@@ -513,6 +559,11 @@ check "ask: a curl timeout is retried and still reaches the fail-closed path" "a
 ask_limit() { ( cd "$RL" && { echo 'curl() { echo "$*" > curl_args; printf 200; }'; cat "$WORK/ask.sh"; echo ask; } > al.sh && ANTHROPIC_API_KEY=k REVIEW_CODE="$1" bash -e al.sh; grep -o -- '--max-time [0-9]*' curl_args ); }
 check "ask: a description check keeps its limit" "--max-time 180" "$(ask_limit false)"
 check "ask: a review of the code gets longer" "--max-time 420" "$(ask_limit true)"
+check "ask: ...but no reading call runs into the last one's time" "--max-time 120" \
+  "$( ( cd "$RL" && { echo 'SECONDS=900; curl() { echo "$*" > curl_args; printf 200; }'; cat "$WORK/ask.sh"; echo ask; } > al.sh && ANTHROPIC_API_KEY=k REVIEW_CODE=true bash -e al.sh; grep -o -- '--max-time 1[12][0-9]' curl_args ) | sed 's/11[0-9]/120/')"
+: > "$RL/curls"
+check "ask: ...and with no time left nothing is sent" "HTTP=000 0" \
+  "$( ( cd "$RL" && { echo 'SECONDS=1019; curl() { echo x >> curls; printf 200; }'; cat "$WORK/ask.sh"; echo 'ask; echo "HTTP=$HTTP"'; } > al.sh && ANTHROPIC_API_KEY=k REVIEW_CODE=true bash -e al.sh; wc -l < curls ) | xargs)"
 check "ask: a 200 is one call" "after HTTP=200 1" "$(ask_with 200 | xargs)"
 
 read_loop "$DONE"
@@ -571,6 +622,17 @@ read_loop '{"stop_reason":"tool_use","content":[]}' "$DONE"
 check "read-loop: tool_use with no call ends the loop" "1" "$(cat "$RL/asked")"
 READ_DEADLINE=0 read_loop "$U" "$DONE" || true
 check "read-loop: past the deadline nothing more is asked" "no" "$([ -f "$RL/asked" ] && echo yes || echo no)"
+last_turn() { jq -r '"\(.tool_choice.type) \(.output_config.effort // "-") \(.messages[-1].content | if type == "string" then "none" else (.[-1].text // "none")[0:10] end)"' "$RL/sent.$1"; }
+READ_DEADLINE=0 REVIEW_CODE=true read_loop "$DONE"
+check "read-loop: a slow review still gets one call that must answer" "1 none low Time is up" "$(cat "$RL/asked") $(last_turn 1)"
+FIRST_HTTP=000 REVIEW_CODE=true read_loop "$DONE" "$DONE"
+check "read-loop: ...also after a call that timed out" "2 none low Time is up" "$(cat "$RL/asked") $(last_turn 2)"
+FIRST_HTTP=000 read_loop "$DONE" "$DONE"
+check "read-loop: ...a description check ends there, as before" "1" "$(cat "$RL/asked")"
+REVIEW_CODE=true read_loop "$U" "$U" "$U" "$U" "$U" "$U"
+check "read-loop: a review that used its six turns is told so, at its own effort" "6 none - Time is up" "$(cat "$RL/asked") $(last_turn 6)"
+FAKE_HTTP=500 REVIEW_CODE=true read_loop "$U"
+check "read-loop: an outage ends after the one more call" "2" "$(cat "$RL/asked")"
 mixed='{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"tA","name":"write_file","input":{"path":"big.go"}},{"type":"tool_use","id":"tB","name":"read_file","input":{"path":"flaky.go"}}]}'
 read_loop "$mixed" "$DONE"
 check "read-loop: each call gets its own result, an unknown tool an error" "tA:true tB:false" \
@@ -1282,25 +1344,58 @@ check "submit-verdict: approval names the run" "yes" "$(svhas https://example.te
 
 check "submit-verdict: a reviewed PR's approval does not claim a code review" "no" "$(svhas 'reviewed the code itself')"
 check "submit-verdict: an approval nobody stands behind says who read the code" "yes" \
-  "$(REVIEW_CODE=true REVIEW_MODEL=opus svhas 'nobody had reviewed this PR, so opus reviewed the code itself')"
+  "$(REVIEW_CODE=true REVIEW_MODEL=opus svhas 'opus reviewed the code itself')"
 for step in 'Resolve final verdict' 'Submit verdict'; do
   check "review_code reaches: $step" "1" "$(step_of "$step" | grep -cxF '          REVIEW_CODE: ${{ steps.prior_review.outputs.review_code }}')"
 done
 check "the model step and the footer name the same model" "2" \
-  "$(grep -cxF "          CLAUDE_MODEL: \${{ steps.prior_review.outputs.review_code == 'true' && env.REVIEW_MODEL || env.CLAUDE_MODEL }}" "$WF")"
+  "$(grep -cxF "          CLAUDE_MODEL: \${{ steps.prior_review.outputs.review_code != 'false' && env.REVIEW_MODEL || env.CLAUDE_MODEL }}" "$WF")"
 
-# --- late-push --------------------------------------------------------------
-late() { # VERDICT_OUT REVIEW_CODE HEAD_NOW [GH_RC] -> "rc|event posted"
-  printf '#!/usr/bin/env bash\ncase "$*" in *POST*) echo "$*" >> %s/late ;; *) echo "%s"; exit %s ;; esac\n' "$WORK" "$3" "${4:-0}" > "$WORK/bin/gh"
-  : > "$WORK/late"
-  ( cd "$WORK" && PATH="$WORK/bin:$PATH" REPO=o/r PR_NUMBER=1 HEAD_SHA=abc VERDICT_OUT="$1" REVIEW_CODE="$2" bash -e late-push.sh ) > /dev/null 2>&1
-  printf '%s|%s' "$?" "$(grep -o 'event=[A-Z_]*' "$WORK/late")"
+# --- still-read, late-push ---------------------------------------------------
+sr() { # VERDICT_TOKEN REVIEW_CODE STILL(0|1|missing) -> token|says so
+  : > "$WORK/review.md"; echo "still_read() { return $3; }" > "$WORK/still_read.sh"
+  [ "$3" != missing ] || rm "$WORK/still_read.sh"
+  ( cd "$WORK" && VERDICT_TOKEN="$1" REVIEW_CODE="$2" bash -e -c '. ./still-read.sh; printf "%s|" "$VERDICT_TOKEN"' 2>/dev/null; grep -c '^## PR changed: ❌' review.md )
 }
-check "late-push: the same head keeps its approval" "0|" "$(late approve true abc)"
-check "late-push: a moved head takes the approval back" "1|event=REQUEST_CHANGES" "$(late approve true def)"
-check "late-push: an unreadable head does too" "1|event=REQUEST_CHANGES" "$(late approve true abc 1)"
-check "late-push: a refusal needs no second one" "0|" "$(late request_changes true def)"
-check "late-push: a reviewed PR is left as it was" "0|" "$(late approve false def)"
+check "still-read: unchanged keeps the approval" "APPROVE|0" "$(sr APPROVE true 0)"
+check "still-read: changed during the run is refused" "REQUEST_CHANGES|1" "$(sr APPROVE true 1)"
+check "still-read: a check that is not there is refused" "REQUEST_CHANGES|1" "$(sr APPROVE true missing)"
+check "still-read: a reviewed PR is left as it was" "APPROVE|0" "$(sr APPROVE false missing)"
+
+# FAIL names the calls that fail: review, dismiss, patch, comment.
+late() { # VERDICT_OUT REVIEW_CODE STILL [FAIL] -> "rc|calls that worked"
+  cat > "$WORK/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *"POST /repos/o/r/pulls/1/reviews"*REQUEST_CHANGES*) n=review ;;
+  *"PUT /repos/o/r/pulls/1/reviews/77/dismissals"*) n=dismiss ;;
+  *"PATCH /repos/o/r/issues/comments/5"*) n=patch ;;
+  *"POST /repos/o/r/issues/1/comments"*) n=comment ;;
+  *"/issues/1/comments?"*) echo 5; exit 0 ;;
+  *) n=unknown ;;
+esac
+echo "$n" >> late_tries
+case " $FAIL " in *" $n "*) exit 1 ;; esac
+case " $ONCE " in *" $n "*) [ "$(grep -c "^$n$" late_tries)" -gt 1 ] || exit 1 ;; esac
+echo "$n" >> late; echo "$*" >> late_args
+GH
+  : > "$WORK/late"; : > "$WORK/late_tries"; : > "$WORK/late_args"
+  echo "still_read() { return $3; }" > "$WORK/still_read.sh"
+  ( cd "$WORK" && { echo 'sleep() { :; }'; cat late-push.sh; } > lp.sh && PATH="$WORK/bin:$PATH" FAIL="${4:-}" ONCE="${ONCE:-}" REPO=o/r PR_NUMBER=1 HEAD_SHA=abc APPROVAL_ID=77 RUN_URL=u VERDICT_OUT="$1" REVIEW_CODE="$2" bash -e lp.sh ) > "$WORK/late_log" 2>&1
+  printf '%s|%s' "$?" "$(paste -sd, - < "$WORK/late")"
+}
+check "late-push: an unchanged PR keeps its approval" "0|" "$(late approve true 0)"
+check "late-push: a changed one loses it, and the comment says so" "1|review,patch" "$(late approve true 1)"
+check "late-push: ...in words" "yes" "$(grep -q 'approval.*does not hold' "$WORK/late_args" && echo yes || echo no)"
+check "late-push: ...and the next run stays on the code review" "1" "$(grep -c '^## Code Review: ❌' "$WORK/late_args")"
+check "late-push: one failed request is tried again" "1|review,patch" "$(ONCE=review late approve true 1)"
+check "late-push: a request that keeps failing dismisses the approval" "1|dismiss,patch" "$(late approve true 1 review)"
+check "late-push: when both fail the comment and the log still say it" "1|patch yes" \
+  "$(late approve true 1 'review dismiss') $(grep -q '^::error::.*approval' "$WORK/late_log" && echo yes || echo no)"
+check "late-push: a comment that cannot be changed is posted anew" "1|review,comment" "$(late approve true 1 patch)"
+check "late-push: a refusal needs no second one" "0|" "$(late request_changes true 1)"
+check "late-push: a reviewed PR is left as it was" "0|" "$(late approve false 1)"
+check "late-push: the approval's id comes from the call that gave it" "1" "$(grep -cxF '          APPROVAL_ID=$(gh api --method POST \' "$WF")"
 
 # --- crash-notice -----------------------------------------------------------
 # The gh calls ARE the subject here (bot-lane's model, not submit-verdict's):
@@ -1504,19 +1599,48 @@ route() {
   pr_fixture author
   comments_fixture "$1" "$2"
   : > "$WORK/route_out"
-  ( cd "$WORK" && DEPS_BOT="${3-false}" REVIEW_MODEL=opus GITHUB_OUTPUT="$WORK/route_out" bash -e -c '. ./prior-review.sh; . ./prior-review-route.sh' ) > /dev/null 2>&1
+  ( cd "$WORK" && PATH="$WORK/bin:$PATH" REPO=o/r HEAD_SHA=head DEPS_BOT="${3-false}" REVIEW_MODEL=opus GITHUB_OUTPUT="$WORK/route_out" bash -e -c '. ./prior-review.sh; . ./prior-review-route.sh' ) > /dev/null 2>&1
   sed -n 's/^[a-z_]*=//p' "$WORK/route_out" | paste -sd'|' -
 }
 HUMAN='[{"user":{"login":"reviewer"},"state":"COMMENTED"}]'
-OWN='[{"user":{"login":"github-actions[bot]"},"state":"CHANGES_REQUESTED","body":"## Code Review: ❌"},{"user":{"login":"github-actions[bot]"},"state":"APPROVED"}]'
+OWN='[{"user":{"login":"github-actions[bot]"},"state":"CHANGES_REQUESTED","body":"## Code Review: ❌"},{"user":{"login":"github-actions[bot]"},"state":"APPROVED","body":"✅ Approved — opus reviewed the code itself; CI green."}]'
 HALF=$(cmts "$(cmt author "$FINDINGS_BODY")")
 FULL=$(cmts "$(cmt author "$FINDINGS_BODY")" "$(cmt author "$FIXES_BODY")")
 check "route: a prior review gets the description check" "true|false" "$(route '[]' "$HUMAN")"
-check "route: ...which says it does not review the code" "yes" "$(grep -q 'does not review the code itself' "$WORK/prior_review.md" && echo yes || echo no)"
+check "route: ...with the two lines it always had" "2" "$(wc -l < "$WORK/prior_review.md" | tr -d ' ')"
 check "route: a finished self-review does too" "true|false" "$(route "$FULL" '[]')"
 check "route: no review gets a review of the code" "true|true" "$(route '[]' '[]')"
 check "route: ...and says so" "yes" "$(grep -q 'reviews the code itself (opus)' "$WORK/prior_review.md" && echo yes || echo no)"
 check "route: this workflow's own earlier verdicts are not a prior review" "true|true" "$(route '[]' "$OWN")"
+# While its own findings stand, nothing but a person's approval takes the PR
+# off the review of the code.
+printf '#!/usr/bin/env bash\ncase "$*" in *collaborators/writer/*) echo write ;; *collaborators/reader/*) echo read ;; *) exit 1 ;; esac\n' > "$WORK/bin/gh"
+own() { jq -nc --arg s "$1" --arg b "$2" --arg t "$3" '{user: {login: "github-actions[bot]", type: "Bot"}, state: $s, body: $b, submitted_at: $t, commit_id: "old"}'; }
+by() { jq -nc --arg u "$1" --arg s "$2" --arg t "$3" --arg c "${4:-head}" --arg k "${5:-User}" '{user: {login: $u, type: $k}, state: $s, body: "", submitted_at: $t, commit_id: $c}'; }
+ASKED=$(own CHANGES_REQUESTED $'❌ Changes requested.\n\n## Code Review: ❌\nbug' 2027-01-02T00:00:00Z)
+L=2027-01-03T00:00:00Z
+check "route: findings stand against a passer-by's comment" "true|true" "$(route '[]' "$(cmts "$ASKED" "$(by writer COMMENTED $L)")")"
+check "route: ...and the report does not say that nobody reviewed it" "0" "$(grep -c 'Nobody has reviewed' "$WORK/prior_review.md")"
+check "route: ...against both self-review markers" "true|true" "$(route "$FULL" "$(cmts "$ASKED")")"
+check "route: ...against one of them" "true|true" "$(route "$HALF" "$(cmts "$ASKED")")"
+check "route: ...and past a later refusal over red CI" "true|true" \
+  "$(route "$FULL" "$(cmts "$ASKED" "$(own CHANGES_REQUESTED $'## Prior Review: none\n\n## CI: ❌' $L)")")"
+check "route: a writer's approval of the head ends them" "true|false" "$(route '[]' "$(cmts "$ASKED" "$(by writer APPROVED $L)")")"
+check "route: ...not of an earlier commit" "true|true" "$(route '[]' "$(cmts "$ASKED" "$(by writer APPROVED $L old)")")"
+check "route: ...not one older than they are" "true|true" "$(route '[]' "$(cmts "$(by writer APPROVED 2027-01-01T00:00:00Z)" "$ASKED")")"
+check "route: ...not one its author took back" "true|true" "$(route '[]' "$(cmts "$ASKED" "$(by writer APPROVED $L)" "$(by writer CHANGES_REQUESTED 2027-01-04T00:00:00Z)")")"
+check "route: ...not a reader's" "true|true" "$(route '[]' "$(cmts "$ASKED" "$(by reader APPROVED $L)")")"
+check "route: ...not one whose permission cannot be read" "true|true" "$(route '[]' "$(cmts "$ASKED" "$(by other APPROVED $L)")")"
+check "route: ...not an app's" "true|true" "$(route '[]' "$(cmts "$ASKED" "$(by writer APPROVED $L head Bot)")")"
+check "route: its own later approval of the code ends them" "true|false" \
+  "$(route "$FULL" "$(cmts "$ASKED" "$(own APPROVED '✅ Approved — opus reviewed the code itself; CI green.' $L)")")"
+check "route: a person who dismisses them ends them" "true|false" "$(route "$FULL" "$(cmts "$(jq -c '.state = "DISMISSED"' <<<"$ASKED")")")"
+check "route: a refusal that came with no code review binds nothing" "true|false" \
+  "$(route "$FULL" "$(cmts "$(own CHANGES_REQUESTED $'## CI: ❌' $L)")")"
+check "route: a dependency bot's PR never takes that path" "true|false" "$(route '[]' "$(cmts "$ASKED" "$(by writer COMMENTED $L)")" true)"
+for line in 'HEAD_SHA: ${{ steps.pr.outputs.head_sha }}' 'REPO: ${{ github.repository }}'; do
+  check "route: the step is given ${line%%:*}" "1" "$(step_of 'Gate — prior review present' | grep -cF "$line")"
+done
 check "route: an unfinished self-review is refused" "false|false" "$(route "$HALF" '[]')"
 check "route: ...with this workflow's own verdicts beside it too" "false|false" "$(route "$HALF" "$OWN")"
 check "route: a dependency bot's PR with no review is refused" "false|false" "$(route '[]' '[]' true)"

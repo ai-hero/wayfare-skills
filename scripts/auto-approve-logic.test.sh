@@ -317,6 +317,8 @@ for sr in model_context_window_exceeded pause_turn schema_enforcement_failed; do
 done
 check "model-read: a failed renewal is the stated reason" "yes" \
   "$(AUTH_ERROR='renewal refused' model_read '{"stop_reason":"tool_use","content":[]}' | grep -q '^CLOSED: Could not sign in to Claude: renewal refused' && echo yes || echo no)"
+check "model-read: a failed renewal gives no second reason" "1" \
+  "$(AUTH_ERROR='renewal refused' model_read '{"stop_reason":"tool_use","content":[]}' 000 | wc -l | tr -d ' ')"
 check "model-read: a missing stop reason carries no verdict" "yes" \
   "$(model_read '{"content":[{"type":"text","text":"x"}]}' | grep -q '^CLOSED: Claude verification stopped early' && echo yes || echo no)"
 check "model-read: a body that is not JSON fails closed" "yes" \
@@ -664,6 +666,8 @@ done
 case "$url" in *audience=*) name=github ;; */oauth/token) name=exchange ;; */messages) name=messages ;; *) name=other ;; esac
 echo "$url" >> "$name.url"
 n=$(wc -l < "$name.url" | tr -d ' ')
+# A broken guard in ask or sign_in would otherwise loop here forever.
+[ "$n" -le 10 ] || { kill "$RUN_PID"; exit 1; }
 [ "$cfg$data" = "" ] || { [ "$cfg" = - ] || [ "$data" = @- ]; } && cat > "$name.stdin.$n"
 answer=$name; [ -f "$name.$n" ] && answer=$name.$n
 if [ -n "$out" ]; then sed 1d "$answer" > "$out"; else sed 1d "$answer"; printf '\n'; fi
@@ -685,7 +689,7 @@ si_reset() { # the answers of a rule that works
 }
 refuse() { printf '%s\n{"type":"error","error":{"type":"%s","message":"Authentication failed"}}' "$2" "$3" > "$SI/$1"; }
 si_env() { # KEY SCRIPT: runs the block, then SCRIPT, with GitHub's token endpoint on offer
-  { echo 'sleep() { :; }'; cat "$WORK/sign-in.sh" "$WORK/ask.sh"; printf '%s\n' "$2"; } > "$SI/run.sh"
+  { echo 'sleep() { :; }; export RUN_PID=$$'; cat "$WORK/sign-in.sh" "$WORK/ask.sh"; printf '%s\n' "$2"; } > "$SI/run.sh"
   ( cd "$SI" && echo '{}' > payload.json && PATH="$SI/bin:$PATH" ANTHROPIC_API_KEY="$1" \
       ACTIONS_ID_TOKEN_REQUEST_URL="${SI_URL-https://gh.test/token?v=1}" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ.token \
       CLAUDE_FEDERATION_RULE=fdrl_x CLAUDE_ORGANIZATION=org-x CLAUDE_SERVICE_ACCOUNT=svac_x CLAUDE_WORKSPACE=wrkspc_x \
@@ -739,6 +743,8 @@ check "sign-in: refused with no key leaks nothing" "0" "$(leaks)"
 si_reset; refuse exchange.2 401 authentication_error; si_env STORED "$ASK; SECONDS=300; $ASK"
 check "sign-in: a failed renewal keeps a token that covers one more request" "2 HTTP=200 auth=oidc error=" \
   "$(calls messages) $(grep '^HTTP=' "$SI/log" | tail -1)"
+si_reset; refuse exchange.2 401 authentication_error; si_env "" "$ASK; SECONDS=405; $ASK"
+check "sign-in: a token that could expire during the request is not kept" "1" "$(calls messages)"
 si_reset; refuse exchange.2 401 authentication_error; si_env "" "$ASK; SECONDS=450; $ASK"
 check "sign-in: a failed renewal with too little left sends nothing more" "1 HTTP=000" \
   "$(calls messages) $(grep -o '^HTTP=[0-9]*' "$SI/log" | tail -1)"

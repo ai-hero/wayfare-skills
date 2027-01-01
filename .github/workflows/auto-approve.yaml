@@ -15,9 +15,9 @@ on:
     secrets:
       ANTHROPIC_API_KEY:
         # Used only when the GitHub sign-in in the verify step fails, or
-        # Claude refuses the token it gave. Do not
-        # delete the declaration while a caller still passes the secret: that
-        # is a startup error in the caller's repo, with no verdict.
+        # Claude refuses the token it gave. Do not delete the declaration
+        # while a caller still passes the secret: that is a startup error in
+        # the caller's repo, with no verdict.
         #
         # Not `required: true`. The verify step already fails closed with a
         # REQUEST_CHANGES verdict posted on the PR when it cannot sign in;
@@ -62,16 +62,16 @@ jobs:
   claude-approve:
     runs-on: ubuntu-latest
     # Keeps this job's identity token apart from the caller's own. Without it
-    # the token's subject is `repo:OWNER/REPO:ref:refs/heads/main`, the one a
-    # calling repo's cloud and registry rules trust to publish, and this job
-    # reads text that PR authors write. With it the subject ends in
+    # the token's subject ends in `:ref:refs/heads/main`, the one a calling
+    # repo's cloud and registry rules trust to publish, and this job reads text
+    # that PR authors write. With it the subject ends in
     # `:environment:auto-approve`. GitHub creates the environment on first use,
     # in the calling repo. No service may trust that subject for anything else.
     environment:
       name: auto-approve
       # An approval is not a deploy, so it leaves no deployment record.
       deployment: false
-    # The model step can take 16 minutes (see the read loop), 24 when it
+    # The model step can take 22 minutes (see the read loop), 24 when it
     # reviews the code, and fetching a few hundred changed files several more.
     # Hitting this cap posts only a crash notice, never the cause. Do not raise
     # it alone: `dr ask` (ai-hero/drift) gives a run up after 35 minutes.

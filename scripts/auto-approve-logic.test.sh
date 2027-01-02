@@ -535,7 +535,7 @@ read_loop() { # RESPONSE... -> runs the loop in $RL
   echo '{"messages":[{"role":"user","content":"q"}]}' > "$RL/payload.json"
   echo '{"tree":[{"path":"a b/#x.go","type":"blob","mode":"100644"},{"path":"broken.go","type":"blob","mode":"100644"},{"path":"big.go","type":"blob","mode":"100644"},{"path":"flaky.go","type":"blob","mode":"100644"},{"path":".env","type":"blob","mode":"100644"},{"path":"certs/prod.pem","type":"blob","mode":"100644"},{"path":"logo.png","type":"blob","mode":"100644"},{"path":"x##[error]y.go","type":"blob","mode":"100644"},{"path":"run.sh","type":"blob","mode":"100755"},{"path":"link","type":"blob","mode":"120000"},{"path":"sub","type":"commit","mode":"160000"},{"path":"dir","type":"tree","mode":"040000"}]}' > "$RL/tree.json"
   {
-    echo 'sleep() { :; }; N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; [ "$N" != 1 ] || HTTP="${FIRST_HTTP:-$HTTP}"; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
+    echo 'sleep() { :; }; N=0; ask() { N=$((N + 1)); echo "$N" > asked; cp payload.json "sent.$N"; HTTP="${FAKE_HTTP:-200}"; [ "$N" != 1 ] || { HTTP="${FIRST_HTTP:-$HTTP}"; AUTH_ERROR="${FIRST_AUTH_ERROR:-}"; }; if [ -f "resp.$N" ]; then cp "resp.$N" body.json; fi; }'
     cat "$WORK/read-loop.sh"
     echo 'echo "failed=$READ_FAILED"'
   } > "$RL/run.sh"
@@ -631,6 +631,8 @@ READ_DEADLINE=0 REVIEW_CODE=true read_loop "$DONE"
 check "read-loop: a slow review still gets one call that must answer" "1 none low Time is up" "$(cat "$RL/asked") $(last_turn 1)"
 FIRST_HTTP=000 REVIEW_CODE=true read_loop "$DONE" "$DONE"
 check "read-loop: ...also after a call that timed out" "2 none low Time is up" "$(cat "$RL/asked") $(last_turn 2)"
+FIRST_HTTP=000 FIRST_AUTH_ERROR=refused REVIEW_CODE=true read_loop "$DONE" "$DONE"
+check "read-loop: ...but a failed sign-in ends a review, with no low-effort call" "1" "$(cat "$RL/asked")"
 FIRST_HTTP=000 read_loop "$DONE" "$DONE"
 check "read-loop: ...a description check ends there, as before" "1" "$(cat "$RL/asked")"
 REVIEW_CODE=true read_loop "$U" "$U" "$U" "$U" "$U" "$U"

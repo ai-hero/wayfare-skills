@@ -1807,6 +1807,9 @@ jobs:
             case "$HTTP" in
               2??) ;;
               000|429|5??)
+                # A failed sign-in is not a slow call: the low-effort last call
+                # would then be what approves the code.
+                [ -z "${AUTH_ERROR:-}" ] || break
                 [ -z "$LAST" ] && [ "${REVIEW_CODE:-}" != false ] || break
                 READ_DEADLINE=0
                 continue ;;

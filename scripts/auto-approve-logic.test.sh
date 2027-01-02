@@ -750,6 +750,20 @@ check "sign-in: a failed renewal with too little left sends nothing more" "1 HTT
   "$(calls messages) $(grep -o '^HTTP=[0-9]*' "$SI/log" | tail -1)"
 check "sign-in: the log states the cause with no key set" "sign-in failed: Claude's token exchange answered HTTP 401 (authentication_error)" \
   "$(grep '^sign-in failed' "$SI/log")"
+si_reset; refuse exchange.2 401 authentication_error; si_env "" "$ASK; SECONDS=450; $ASK; $ASK"
+check "sign-in: a renewal that works after one that failed clears the error" "3 HTTP=200 auth=oidc error=" \
+  "$(calls exchange) $(grep '^HTTP=' "$SI/log" | tail -1)"
+# A review of the code may wait 420 seconds for one answer.
+si_reset; REVIEW_CODE=true si_env "" "$ASK; SECONDS=100; $ASK"
+check "sign-in: a longer request renews sooner" "2 2" "$(calls exchange) $(calls messages)"
+si_reset; refuse exchange.2 401 authentication_error; REVIEW_CODE=true si_env "" "$ASK; SECONDS=100; $ASK"
+check "sign-in: ...and keeps a token that covers it when renewal fails" "2 HTTP=200 auth=oidc error=" \
+  "$(calls messages) $(grep '^HTTP=' "$SI/log" | tail -1)"
+si_reset; refuse exchange.2 401 authentication_error; REVIEW_CODE=true si_env "" "$ASK; SECONDS=200; $ASK"
+check "sign-in: ...but not one that could expire during it" "1" "$(calls messages)"
+si_reset; REVIEW_CODE=true si_env "" "SECONDS=1000; eval \"real_\$(declare -f sign_in)\"; sign_in() { real_sign_in \"\$@\"; SECONDS=1019; }; $ASK"
+check "sign-in: no request starts when signing in used up the time" "1 0 HTTP=000" \
+  "$(calls exchange) $(calls messages) $(grep -o '^HTTP=[0-9]*' "$SI/log")"
 si_reset; refuse exchange 503 api_error; rm "$SI/exchange.2"; si_env "" "$ASK"
 check "sign-in: an exchange that is down is retried once" "2" "$(calls exchange)"
 for down in 'exchange 429' 'github 429' 'github 503'; do
